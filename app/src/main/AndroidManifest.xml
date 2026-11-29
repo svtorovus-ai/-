@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- «Поверх інших програм»: тільки з ним Android дає запустити Запис екрана Samsung з фону -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- щоб знайти, як на цій версії One UI називається запуск запису екрана -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <!-- щоб бачити, чи стоїть Signal -->
     <queries>

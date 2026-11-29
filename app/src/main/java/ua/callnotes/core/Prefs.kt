@@ -30,6 +30,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("auto_screen", true)
         set(v) = sp.edit().putBoolean("auto_screen", v).apply()
 
+    /** Знайдений перебором компонент Samsung, що реально запускає запис екрана ("pkg/class"). */
+    var screenStarter: String?
+        get() = sp.getString("screen_starter", null)
+        set(v) = sp.edit().putString("screen_starter", v).apply()
+
     /** Нагадувати ввімкнути запис екрана на початку дзвінка в месенджері. */
     var remindScreen: Boolean
         get() = sp.getBoolean("remind_screen", true)

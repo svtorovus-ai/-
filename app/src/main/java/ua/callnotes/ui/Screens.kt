@@ -425,41 +425,55 @@ fun SettingsScreen(tick: Int) {
     }
 }
 
-/** Кнопка «перевірити»: вмикає запис екрана, чекає, вимикає і каже, що вийшло — без жодного дзвінка. */
+/** Кнопка «перевірити»: шукає, чим на цьому телефоні вмикається запис екрана, і перевіряє стоп — без дзвінка. */
 @Composable
 private fun ScreenRecorderTest() {
     val ctx = LocalContext.current
     var status by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
+    var showScan by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val saved = remember(running) { Prefs(ctx).screenStarter }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp)) {
             Text("Перевірка автозапису (дзвонити не треба)", fontWeight = FontWeight.SemiBold)
-            Text(SamsungScreenRecorder.diagnose(ctx), style = MaterialTheme.typography.labelSmall)
+            Text(
+                if (saved != null) "✅ Знайдено: ${saved.substringAfterLast('.')}" else "Робочий спосіб ще не знайдено",
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-            TextButton(enabled = !running, onClick = {
-                running = true
-                scope.launch {
-                    val t0 = System.currentTimeMillis()
-                    status = "Вмикаю…"
-                    val sent = SamsungScreenRecorder.start(ctx)
-                    if (!sent) { status = "❌ ${SamsungScreenRecorder.lastResult}"; running = false; return@launch }
-                    var started = false
-                    repeat(12) { if (!started) { delay(1000); started = ScreenRecordings.recordingNow(t0) } }
-                    if (!started) {
-                        status = "❌ Samsung прийняв команду, але запис не пішов (може, висить вікно налаштувань — вибери звук «мультимедіа та мікрофон» і «Більше не показувати», потім повтори)"
-                        running = false; return@launch
+            Row {
+                TextButton(enabled = !running, onClick = {
+                    running = true
+                    scope.launch {
+                        val found = SamsungScreenRecorder.probe(ctx) { status = it }
+                        if (found == null) {
+                            status = "❌ Жоден компонент не запустив запис. Останнє: ${SamsungScreenRecorder.lastResult}. " +
+                                "Натисни «Що знайшов» → «Скопіювати» і скинь мені."
+                            running = false; return@launch
+                        }
+                        status = "✅ Вмикає ${found.cls.substringAfterLast('.')}. Зупиняю за 5 с…"
+                        delay(5000)
+                        val t = System.currentTimeMillis()
+                        SamsungScreenRecorder.stop(ctx)
+                        delay(5000)
+                        status = if (ScreenRecordings.recordingNow(t - 1000))
+                            "⚠️ Вмикати вмію, вимикати Samsung не дає — після дзвінка буде нагадування. Зупини зараз руками."
+                        else "✅ Вмикаю і вимикаю сам. Тестове відео — у DCIM/Screen recordings, можна видалити."
+                        running = false
                     }
-                    status = "✅ Запис іде. Зупиняю за 5 с…"
-                    delay(5000)
-                    SamsungScreenRecorder.stop(ctx)
-                    delay(5000)
-                    status = if (ScreenRecordings.recordingNow(t0))
-                        "⚠️ Вмикати вмію, а вимикати Samsung не дає — після дзвінка прийде нагадування зупинити. Зупини зараз руками."
-                    else "✅ Вмикаю і вимикаю сам. Тестове відео лежить у DCIM/Screen recordings — можеш видалити."
-                    running = false
-                }
-            }) { Text(if (running) "Перевіряю…" else "▶ Перевірити зараз") }
+                }) { Text(if (running) "Перевіряю…" else "▶ Перевірити зараз") }
+                TextButton(onClick = { showScan = !showScan }) { Text(if (showScan) "Сховати" else "Що знайшов") }
+            }
+            if (showScan) {
+                val report = remember { SamsungScreenRecorder.diagnose(ctx) }
+                SelectionContainer { Text(report, style = MaterialTheme.typography.labelSmall) }
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("CallNotes scan", report))
+                    Toast.makeText(ctx, "Скопійовано", Toast.LENGTH_SHORT).show()
+                }) { Text("Скопіювати") }
+            }
         }
     }
 }

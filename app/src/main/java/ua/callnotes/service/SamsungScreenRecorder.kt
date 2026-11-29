@@ -6,59 +6,125 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.util.Log
+import kotlinx.coroutines.delay
+import ua.callnotes.core.Prefs
 
 /**
- * Автозапуск вбудованого «Запису екрана» Samsung. Офіційного API нема, тому пробуємо
- * внутрішні інтенти SmartCapture (підглянуті в logcat). Запуск активності з фону Android
- * дозволяє лише з дозволом «Поверх інших програм» — без нього навіть пробувати марно.
+ * Автозапуск вбудованого «Запису екрана» Samsung. Офіційного API нема, а назви внутрішніх
+ * активностей Samsung міняє між версіями One UI. Тому не вгадуємо: скануємо телефон на
+ * компоненти з "screenrecord" у назві, пробуємо кожен і запам'ятовуємо той, що реально
+ * запустив запис (перевіряємо по появі файлу).
+ * Запуск з фону Android дозволяє лише з дозволом «Поверх інших програм».
  */
 object SamsungScreenRecorder {
     private const val TAG = "SamsungScreenRec"
-    const val PKG = "com.samsung.android.app.smartcapture"
-    private const val STARTER = "com.samsung.android.app.screenrecorder.ScreenRecorderStarterActivity"
     private const val ACT_START = "com.samsung.android.app.screenrecorder.ACTION_START"
     private const val ACT_STOP = "com.samsung.android.app.screenrecorder.ACTION_STOP"
 
-    @Volatile var lastResult: String = "ще не пробували"; private set
+    data class Comp(val pkg: String, val cls: String, val kind: String, val exported: Boolean) {
+        val short get() = "$kind ${cls.substringAfterLast('.')}${if (exported) "" else " (закрита)"}"
+        val flat get() = "$pkg/$cls"
+    }
 
-    fun installed(ctx: Context) = runCatching { ctx.packageManager.getPackageInfo(PKG, 0); true }.getOrDefault(false)
+    @Volatile var lastResult: String = ""; private set
 
     fun canStartFromBackground(ctx: Context) = Settings.canDrawOverlays(ctx)
 
-    private fun candidates(action: String) = listOf(
-        Intent(action).setComponent(ComponentName(PKG, STARTER)),
-        Intent(action).setPackage(PKG),
-    )
-
-    /** Діагностика для екрана налаштувань: чи взагалі є куди стукати. */
-    fun diagnose(ctx: Context): String {
-        if (!installed(ctx)) return "Samsung Capture не знайдено"
+    /** Усі компоненти, пов'язані з записом екрана, на цьому телефоні. */
+    fun scan(ctx: Context): List<Comp> {
         val pm = ctx.packageManager
-        val resolved = candidates(ACT_START).mapNotNull { i ->
-            pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { "${it.name.substringAfterLast('.')} exported=${it.exported}" }
-        }.distinct()
-        return if (resolved.isEmpty()) "Інтент запуску не резолвиться" else resolved.joinToString()
+        val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or
+            PackageManager.MATCH_DISABLED_COMPONENTS
+        val pkgs = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+            else @Suppress("DEPRECATION") pm.getInstalledPackages(flags)
+        }.getOrDefault(emptyList())
+        val re = Regex("screen.?record", RegexOption.IGNORE_CASE)
+        return pkgs.flatMap { p ->
+            (p.activities.orEmpty().map { Comp(p.packageName, it.name, "A", it.exported) } +
+                p.services.orEmpty().map { Comp(p.packageName, it.name, "S", it.exported) } +
+                p.receivers.orEmpty().map { Comp(p.packageName, it.name, "R", it.exported) })
+                .filter { re.containsMatchIn(it.cls) || (re.containsMatchIn(p.packageName)) }
+        }
     }
 
-    /** @return true, якщо Samsung прийняв інтент (не гарантія, що запис реально пішов — це перевіряємо по файлу). */
-    fun start(ctx: Context): Boolean = send(ctx, ACT_START)
-
-    fun stop(ctx: Context): Boolean = send(ctx, ACT_STOP)
-
-    private fun send(ctx: Context, action: String): Boolean {
-        val errors = mutableListOf<String>()
-        for (i in candidates(action)) {
-            try {
-                ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
-                lastResult = "${action.substringAfterLast('.')}: інтент прийнято"
-                Log.i(TAG, "$action -> ${i.component ?: i.`package`} ok")
-                return true
-            } catch (e: Exception) {
-                errors += "${e.javaClass.simpleName}: ${e.message?.take(80)}"
-                Log.w(TAG, "$action -> ${i.component ?: i.`package`} failed", e)
+    /** Порядок спроб: збережений робочий, потім відкриті активності з «start/trampoline/launch» у назві, потім решта відкритих. */
+    fun startCandidates(ctx: Context): List<Comp> {
+        val acts = scan(ctx).filter { it.kind == "A" && it.exported }
+        fun rank(c: Comp): Int {
+            val n = c.cls.lowercase()
+            return when {
+                "starter" in n || "trampoline" in n -> 0
+                "start" in n || "launch" in n || "shortcut" in n -> 1
+                "setting" in n || "preference" in n -> 9
+                else -> 5
             }
         }
-        lastResult = "${action.substringAfterLast('.')}: відмова — ${errors.joinToString(" | ")}"
-        return false
+        val saved = Prefs(ctx).screenStarter?.let { s -> acts.firstOrNull { it.flat == s } }
+        return listOfNotNull(saved) + acts.filter { it != saved }.sortedBy(::rank)
+    }
+
+    fun diagnose(ctx: Context): String {
+        val all = scan(ctx)
+        if (all.isEmpty()) return "На телефоні не знайшов жодного компонента запису екрана"
+        val saved = Prefs(ctx).screenStarter
+        return buildString {
+            saved?.let { append("Робочий: ${it.substringAfterLast('.')}\n") }
+            all.groupBy { it.pkg }.forEach { (pkg, list) ->
+                append(pkg).append(":\n")
+                list.forEach { append("  ").append(it.short).append('\n') }
+            }
+        }.trim()
+    }
+
+    private fun launch(ctx: Context, c: Comp, action: String): Boolean = try {
+        ctx.startActivity(
+            Intent(action).setComponent(ComponentName(c.pkg, c.cls))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+        )
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "$action -> ${c.flat}: ${e.message}")
+        lastResult = "${c.cls.substringAfterLast('.')}: ${e.javaClass.simpleName}"
+        false
+    }
+
+    /** Швидкий старт під час дзвінка: лише збережений робочий компонент. */
+    fun start(ctx: Context): Boolean {
+        val c = startCandidates(ctx).firstOrNull { it.flat == Prefs(ctx).screenStarter } ?: run {
+            lastResult = "Робочий компонент ще не знайдено — натисни «Перевірити зараз»"
+            return false
+        }
+        return launch(ctx, c, ACT_START)
+    }
+
+    fun stop(ctx: Context): Boolean {
+        val c = startCandidates(ctx).firstOrNull { it.flat == Prefs(ctx).screenStarter } ?: return false
+        return launch(ctx, c, ACT_STOP)
+    }
+
+    /**
+     * Перебір кандидатів (з видимого екрана): запускаємо кожен і дивимось, чи з'явився файл запису.
+     * Перший, що спрацював, запам'ятовуємо. onStep — для показу прогресу.
+     */
+    suspend fun probe(ctx: Context, onStep: (String) -> Unit): Comp? {
+        val cands = startCandidates(ctx)
+        if (cands.isEmpty()) { onStep("Відкритих активностей запису екрана нема"); return null }
+        for ((i, c) in cands.withIndex()) {
+            val t0 = System.currentTimeMillis()
+            onStep("Пробую ${i + 1}/${cands.size}: ${c.cls.substringAfterLast('.')}")
+            if (!launch(ctx, c, ACT_START)) continue
+            var started = false
+            repeat(8) { if (!started) { delay(1000); started = ScreenRecordings.recordingNow(t0) } }
+            if (started) {
+                Prefs(ctx).screenStarter = c.flat
+                return c
+            }
+            // відкрилось щось не те — повертаємось у CallNotes і пробуємо далі
+            ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            delay(800)
+        }
+        return null
     }
 }
