@@ -1,6 +1,7 @@
 package ua.callnotes.shell
 
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
@@ -22,7 +23,10 @@ object ShellServer {
     fun main(args: Array<String>) {
         val token = args.getOrNull(0)?.takeIf { it.length >= 16 } ?: exitProcess(2)
         val version = args.getOrNull(1) ?: "0"
-        val server = try { ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1")) } catch (e: Exception) {
+        val server = try {
+            // reuseAddress — щоб після quit/оновлення новий помічник міг одразу зайняти порт (без TIME_WAIT)
+            ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 8) }
+        } catch (e: Exception) {
             exitProcess(0) // вже запущений інший екземпляр
         }
         while (true) {

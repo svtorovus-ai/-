@@ -13,8 +13,8 @@ android {
         applicationId = "ua.callnotes"
         minSdk = 31
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.6.1"
 
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {

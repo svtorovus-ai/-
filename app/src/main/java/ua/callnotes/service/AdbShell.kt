@@ -209,6 +209,10 @@ object AdbShell {
      * помічника нема (після перезавантаження/оновлення CallNotes). Бездротове налагодження,
      * якщо ми його вмикали, після старту вимикаємо назад.
      */
+    /** Вимкнути бездротове налагодження (помічнику воно після старту не потрібне). */
+    fun wirelessOff(ctx: Context): Boolean =
+        hasSecureSettings(ctx) && runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 0) }.isSuccess
+
     suspend fun ensureHelper(ctx: Context): Boolean {
         val want = versionCode(ctx)
         val running = ShellClient.aliveVersion(ctx)

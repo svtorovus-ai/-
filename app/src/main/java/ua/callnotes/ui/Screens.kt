@@ -449,6 +449,7 @@ private fun AdbSetupCard() {
             Text(
                 (if (paired) "✅ Спарено" else "❌ Не спарено") + " · " +
                     (if (secure) "✅ вмикаю налагодження сам" else "❌ вмикати налагодження сам не можу") + "\n" +
+                    (if (AdbShell.wirelessOn(ctx)) "⚠️ Бездротове налагодження зараз увімкнене\n" else "✅ Бездротове налагодження вимкнене\n") +
                     when (helper) {
                         true -> "✅ Помічник працює (Wi-Fi не потрібен до перезавантаження)"
                         false -> "⏸ Помічник не запущений — підніму сам при першому Wi-Fi"
@@ -479,7 +480,11 @@ private fun AdbSetupCard() {
                         if (status.startsWith("✅")) {
                             status += "\nЗапускаю помічника…"
                             status = status.substringBeforeLast("\n") + "\n" +
-                                (if (AdbShell.ensureHelper(ctx)) "✅ Помічник працює — тепер і без Wi-Fi до перезавантаження" else "❌ ${AdbShell.lastLog}")
+                                (if (AdbShell.ensureHelper(ctx)) {
+                                    // налагодження більше не потрібне — гасимо, щоб не висіло
+                                    "✅ Помічник працює — тепер і без Wi-Fi до перезавантаження. " +
+                                        (if (AdbShell.wirelessOff(ctx)) "Бездротове налагодження вимкнув." else "Вимкни бездротове налагодження сам — воно більше не потрібне.")
+                                } else "❌ ${AdbShell.lastLog}")
                         }
                         busy = false; tick++
                     }

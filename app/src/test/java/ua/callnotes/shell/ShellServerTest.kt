@@ -31,7 +31,10 @@ class ShellServerTest {
         repeat(50) { if (send("$token ping") == null) Thread.sleep(100) }
     }
 
-    @After fun stop() { proc.destroy() }
+    @After fun stop() {
+        proc.destroy()
+        proc.waitFor() // наступний тест не повинен натрапити на ще живий старий процес
+    }
 
     @Test fun pingReturnsVersion() = assertEquals("pong 42", send("$token ping"))
 
