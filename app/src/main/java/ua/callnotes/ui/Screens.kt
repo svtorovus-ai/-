@@ -81,6 +81,7 @@ import ua.callnotes.core.TranscriptFormat
 import ua.callnotes.service.CallGuardService
 import ua.callnotes.service.DecisionReceiver
 import ua.callnotes.service.QuickPanel
+import ua.callnotes.service.AdbShell
 import ua.callnotes.service.CallNotificationListener
 import ua.callnotes.service.ScreenRecordings
 import kotlinx.coroutines.launch
@@ -373,7 +374,9 @@ fun SettingsScreen(tick: Int) {
         Radio("Через «Запис екрана» Samsung (обидві сторони, рекомендую)", p.voipMode == Prefs.VOIP_SCREEN) { p.voipMode = Prefs.VOIP_SCREEN; refresh++ }
         Radio("Свій мікрофон (співрозмовника чути лише на гучному)", p.voipMode == Prefs.VOIP_MIC) { p.voipMode = Prefs.VOIP_MIC; refresh++ }
         if (p.voipMode == Prefs.VOIP_SCREEN) {
-            Toggle("На старті дзвінка розгортати шторку з «Записом екрана»", p.autoScreen) { p.autoScreen = it; refresh++ }
+            AdbSetupCard()
+            Toggle("Вмикати запис екрана самому (через налагодження)", p.adbAuto) { p.adbAuto = it; refresh++ }
+            Toggle("Якщо не вийшло — розгортати шторку з «Записом екрана»", p.autoScreen) { p.autoScreen = it; refresh++ }
             Toggle("Після дзвінка зупиняти запис екрана самому", p.autoStopScreen) { p.autoStopScreen = it; refresh++ }
             Toggle("Нагадування «тисни Запис екрана»", p.remindScreen) { p.remindScreen = it; refresh++ }
             ScreenRecorderTest()
@@ -424,6 +427,75 @@ fun SettingsScreen(tick: Int) {
 
         Spacer(Modifier.height(12.dp))
         Text("Записи лежать у: ${Records.savedRoot.absolutePath}", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** Разове спарювання з власним «Бездротовим налагодженням» + тест повної автоматики. */
+@Composable
+private fun AdbSetupCard() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+    val paired = remember(tick) { AdbShell.pairedFlag(ctx) }
+    val secure = remember(tick) { AdbShell.hasSecureSettings(ctx) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Повна автоматика: бездротове налагодження", fontWeight = FontWeight.SemiBold)
+            Text(
+                (if (paired) "✅ Спарено" else "❌ Не спарено") + " · " +
+                    (if (secure) "✅ вмикаю налагодження сам" else "❌ вмикати налагодження сам не можу"),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!paired) Text(
+                "Разово: розділи екран (Fold). Зліва — Налаштування → Параметри розробника → Бездротове налагодження → " +
+                    "увімкни → «Підключити пристрій за кодом». Справа тут — введи 6 цифр і «Спарити». Порт знайду сам.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Код") }, singleLine = true, modifier = Modifier.width(120.dp),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                )
+                TextButton(enabled = !busy && code.length == 6, onClick = {
+                    busy = true
+                    scope.launch {
+                        status = "Шукаю вікно спарювання…"
+                        status = AdbShell.pair(ctx, code, null)
+                        busy = false; tick++
+                    }
+                }) { Text(if (paired) "Перепарити" else "Спарити") }
+            }
+            TextButton(enabled = !busy && paired, onClick = {
+                busy = true
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    status = "Тисну плитку «Запис екрана»…"
+                    val r = AdbShell.clickScreenRecordTile(ctx)
+                    if (r.isFailure) { status = "❌ ${AdbShell.lastLog}"; busy = false; return@launch }
+                    var rec = false
+                    repeat(10) { if (!rec) { delay(1000); rec = ScreenRecordings.recordingNow(t0) } }
+                    if (!rec) {
+                        status = "❌ Команду виконано, але запис не пішов. Вивід: ${AdbShell.lastLog}. " +
+                            "Якщо висить вікно вибору звуку Samsung — обери «Мультимедіа та мікрофон» + «Більше не показувати» і повтори."
+                        busy = false; return@launch
+                    }
+                    status = "✅ Запис іде. Зупиняю за 5 с…"
+                    delay(5000)
+                    val pressed = CallNotificationListener.stopScreenRecording()
+                    delay(3000)
+                    if (ScreenRecordings.recordingNow(System.currentTimeMillis() - 2000)) { AdbShell.clickScreenRecordTile(ctx); delay(3000) }
+                    status = if (ScreenRecordings.recordingNow(System.currentTimeMillis() - 2000))
+                        "⚠️ Вмикаю сам, а вимкнути не вийшло — зупини руками і скинь мені скрін."
+                    else "✅ ПОВНА АВТОМАТИКА: вмикаю і вимикаю сам${if (pressed != null) " (стоп кнопкою $pressed)" else " (стоп плиткою)"}. Тестове відео можна видалити."
+                    busy = false
+                }
+            }) { Text("▶ Тест: ввімкнути й вимкнути запис екрана") }
+            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

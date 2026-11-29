@@ -13,8 +13,8 @@ android {
         applicationId = "ua.callnotes"
         minSdk = 31
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.0"
+        versionCode = 7
+        versionName = "0.5.0"
 
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
@@ -70,5 +70,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    // Підключення до власного «Бездротового налагодження» телефону, щоб натиснути плитку «Запис екрана»
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("com.github.MuntashirAkon:sun-security-android:1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
     testImplementation("junit:junit:4.13.2")
 }

@@ -201,10 +201,23 @@ class CallGuardService : Service() {
         Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
         var screenSeen = false
         if (viaScreen && !ScreenRecordings.recordingNow(now - 60_000)) {
-            // Увімкнути запис екрана Samsung програмно не дає (усе закрито системними дозволами),
-            // тому розгортаємо шторку з плитками — лишається один тап по «Запис екрана».
-            if (prefs.remindScreen) Notifier.remindScreen(this, rec.appLabel)
-            if (prefs.autoScreen) QuickPanel.open(this)
+            fun manualFallback() {
+                // розгортаємо шторку — лишається один тап по «Запис екрана»
+                if (prefs.remindScreen) Notifier.remindScreen(this, rec.appLabel)
+                if (prefs.autoScreen) QuickPanel.open(this)
+            }
+            if (prefs.adbAuto && AdbShell.pairedFlag(this)) {
+                // Повна автоматика: через власне бездротове налагодження тиснемо плитку «Запис екрана»
+                scope.launch {
+                    val r = AdbShell.clickScreenRecordTile(this@CallGuardService)
+                    var started = false
+                    repeat(8) { if (!started && session === s) { delay(1000); started = ScreenRecordings.recordingNow(now - 60_000) } }
+                    if (!started && session === s) {
+                        Log.w(TAG, "ADB click-tile не запустив запис: ${r.exceptionOrNull()?.message ?: AdbShell.lastLog}")
+                        manualFallback()
+                    }
+                }
+            } else manualFallback()
         }
 
         s.poller = scope.launch {
@@ -257,7 +270,9 @@ class CallGuardService : Service() {
                     delay(3_000)
                     // ще пишеться — пробуємо ще раз, потім просимо руками
                     if (ScreenRecordings.recordingNow(rec.startedAt)) {
-                        CallNotificationListener.stopScreenRecording()
+                        // кнопка в повідомленні не спрацювала — повторно тиснемо плитку (вона перемикач)
+                        if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.clickScreenRecordTile(this@CallGuardService)
+                        else CallNotificationListener.stopScreenRecording()
                         delay(3_000)
                         if (ScreenRecordings.recordingNow(rec.startedAt)) Notifier.remindStopScreen(this@CallGuardService)
                     }

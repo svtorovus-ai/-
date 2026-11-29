@@ -18,6 +18,13 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- розгорнути шторку з плиткою «Запис екрана» на початку дзвінка -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- видається через ADB при спарюванні: щоб самому вмикати «Бездротове налагодження» -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- mDNS: знайти порт бездротового налагодження -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- щоб бачити, чи стоїть Signal -->
     <queries>

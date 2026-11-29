@@ -30,6 +30,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("auto_screen", true)
         set(v) = sp.edit().putBoolean("auto_screen", v).apply()
 
+    /** Вмикати запис екрана самому через бездротове налагодження (після разового спарювання). */
+    var adbAuto: Boolean
+        get() = sp.getBoolean("adb_auto", true)
+        set(v) = sp.edit().putBoolean("adb_auto", v).apply()
+
     /** Після дзвінка самому зупиняти запис екрана (кнопкою з повідомлення Samsung). */
     var autoStopScreen: Boolean
         get() = sp.getBoolean("auto_stop_screen", true)
