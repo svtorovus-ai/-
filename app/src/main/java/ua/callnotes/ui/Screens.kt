@@ -496,7 +496,7 @@ private fun AdbSetupCard() {
                     val t0 = System.currentTimeMillis()
                     status = "Тисну плитку «Запис екрана»…"
                     ua.callnotes.core.Diag.i("Test", "перед click: ${ScreenRecordings.snapshot()}")
-                    val r = AdbShell.clickScreenRecordTile(ctx)
+                    val r = AdbShell.startScreenRecord(ctx)
                     ua.callnotes.core.Diag.i("Test", "click → ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
                     if (r.isFailure) { status = "❌ ${AdbShell.lastLog}"; busy = false; return@launch }
                     var rec = false
@@ -511,7 +511,7 @@ private fun AdbSetupCard() {
                     delay(5000)
                     val pressed = CallNotificationListener.stopScreenRecording()
                     delay(3000)
-                    if (ScreenRecordings.isRecording(System.currentTimeMillis() - 2000)) { AdbShell.clickScreenRecordTile(ctx); delay(3000) }
+                    if (ScreenRecordings.isRecording(System.currentTimeMillis() - 2000)) { AdbShell.stopScreenRecord(ctx); delay(3000) }
                     status = if (ScreenRecordings.isRecording(System.currentTimeMillis() - 2000))
                         "⚠️ Вмикаю сам, а вимкнути не вийшло — зупини руками і скинь мені скрін."
                     else "✅ ПОВНА АВТОМАТИКА: вмикаю і вимикаю сам${if (pressed != null) " (стоп кнопкою $pressed)" else " (стоп плиткою)"}. Тестове відео можна видалити."

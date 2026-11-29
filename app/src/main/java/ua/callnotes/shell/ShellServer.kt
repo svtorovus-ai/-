@@ -41,13 +41,15 @@ object ShellServer {
     private fun handle(s: Socket, token: String, version: String) {
         s.use { sock ->
             try {
-                sock.soTimeout = 5_000
+                sock.soTimeout = 20_000
                 val line = sock.getInputStream().bufferedReader().readLine()?.trim() ?: return
                 val (t, cmd) = line.split(' ', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                 if (t != token) return
                 val reply = when (cmd) {
                     "ping" -> "pong $version"
                     "click-record-tile" -> exec("cmd", "statusbar", "click-tile", TILE)
+                    "start-record" -> startRecord()
+                    "stop-record" -> stopRecord()
                     "quit" -> { sock.getOutputStream().write("bye\n".toByteArray()); sock.getOutputStream().flush(); exitProcess(0) }
                     else -> "unknown"
                 }
@@ -55,6 +57,50 @@ object ShellServer {
                 sock.getOutputStream().flush()
             } catch (_: Exception) {}
         }
+    }
+
+    // Кнопки підтвердження діалогу Samsung «Почати записування?» різними мовами
+    private val startWords = listOf("Розпочати запис", "Почати запис", "Start recording", "Начать запись", "Розпочати", "Начать")
+    private val stopWords = listOf("Зупинити", "Стоп", "Stop", "Остановить")
+
+    /** Натиснути плитку → дочекатись діалогу → тапнути «Розпочати запис». */
+    private fun startRecord(): String {
+        exec("cmd", "statusbar", "click-tile", TILE)
+        // діалог з'являється не миттєво; шукаємо кнопку до ~8с
+        for (i in 0 until 10) {
+            Thread.sleep(600)
+            val tap = findAndTap(startWords)
+            if (tap != null) return "started: тап $tap"
+            // якщо вже пише (сповіщення) — можливо діалогу не було
+        }
+        return "no-dialog (кнопку старту не знайшов)"
+    }
+
+    private fun stopRecord(): String {
+        val tap = findAndTap(stopWords)
+        return tap?.let { "stopped: тап $it" } ?: run { exec("cmd", "statusbar", "click-tile", TILE); "stop via tile" }
+    }
+
+    /** uiautomator dump → знайти вузол із текстом зі списку → input tap у центр. */
+    private fun findAndTap(words: List<String>): String? {
+        val dump = "/data/local/tmp/cn_ui.xml"
+        exec("sh", "-c", "uiautomator dump $dump >/dev/null 2>&1")
+        val xml = try { java.io.File(dump).readText() } catch (e: Exception) { return null }
+        // шукаємо <node ... text="СЛОВО" ... bounds="[x1,y1][x2,y2]" .../> (text може бути до або після bounds)
+        val nodeRe = Regex("<node[^>]*>")
+        val boundsRe = Regex("bounds=\"\\[(\\d+),(\\d+)]\\[(\\d+),(\\d+)]\"")
+        for (node in nodeRe.findAll(xml)) {
+            val n = node.value
+            if (words.none { w -> n.contains("text=\"$w\"", ignoreCase = true) || n.contains(">$w<") }) continue
+            val b = boundsRe.find(n) ?: continue
+            val (x1, y1, x2, y2) = b.destructured
+            val cx = (x1.toInt() + x2.toInt()) / 2
+            val cy = (y1.toInt() + y2.toInt()) / 2
+            if (cx <= 0 || cy <= 0) continue
+            exec("input", "tap", cx.toString(), cy.toString())
+            return "$cx,$cy"
+        }
+        return null
     }
 
     private fun exec(vararg cmd: String): String = try {

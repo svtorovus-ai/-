@@ -228,8 +228,8 @@ class CallGuardService : Service() {
                 // Повна автоматика: через власне бездротове налагодження тиснемо плитку «Запис екрана»
                 scope.launch {
                     Diag.i(TAG, "перед click-tile: ${ScreenRecordings.snapshot()}")
-                    val r = AdbShell.clickScreenRecordTile(this@CallGuardService)
-                    Diag.i(TAG, "click-tile результат: ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
+                    val r = AdbShell.startScreenRecord(this@CallGuardService)
+                    Diag.i(TAG, "start-record результат: ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
                     var started = false
                     repeat(10) {
                         if (!started && session === s) {
@@ -278,7 +278,14 @@ class CallGuardService : Service() {
         // Зупиняємо запис екрана кнопкою «Зупинити» з повідомлення Samsung (тільки якщо це справді дзвінок)
         val stopScreen = s.screenDuringCall && prefs.autoStopScreen &&
             (!CallNotificationListener.connected || s.sawCallNotification)
-        if (stopScreen) { Diag.i(TAG, "стоп запису: ${CallNotificationListener.stopScreenRecording() ?: "кнопки нема"}") }
+        if (stopScreen) scope.launch {
+            val viaNotif = CallNotificationListener.stopScreenRecording()
+            Diag.i(TAG, "стоп запису: сповіщення=${viaNotif ?: "нема"}")
+            if (viaNotif == null && prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) {
+                val r = AdbShell.stopScreenRecord(this@CallGuardService)
+                Diag.i(TAG, "стоп запису через помічника: ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
+            }
+        }
         Notifier.updateGuard(this, idleText())
 
         scope.launch {
@@ -298,7 +305,7 @@ class CallGuardService : Service() {
                     // ще пишеться — пробуємо ще раз, потім просимо руками
                     if (ScreenRecordings.isRecording(rec.startedAt)) {
                         // кнопка в повідомленні не спрацювала — повторно тиснемо плитку (вона перемикач)
-                        if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.clickScreenRecordTile(this@CallGuardService)
+                        if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.stopScreenRecord(this@CallGuardService)
                         else CallNotificationListener.stopScreenRecording()
                         delay(3_000)
                         if (ScreenRecordings.isRecording(rec.startedAt)) { Diag.w(TAG, "запис екрана не зупинився"); Notifier.remindStopScreen(this@CallGuardService) }

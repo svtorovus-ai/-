@@ -257,11 +257,23 @@ object AdbShell {
         }
     }
 
-    /** Натиснути плитку «Запис екрана»: через помічника (працює без Wi-Fi), якщо треба — підняти його. */
-    suspend fun clickScreenRecordTile(ctx: Context): Result<String> = runCatching {
-        val r = ShellClient.call(ctx, "click-record-tile")
-            ?: if (ensureHelper(ctx)) ShellClient.call(ctx, "click-record-tile") else null
-        lastLog = "click-tile → ${r ?: lastLog}"
+    private suspend fun helperCmd(ctx: Context, cmd: String, timeoutMs: Int): String? =
+        ShellClient.call(ctx, cmd, timeoutMs) ?: if (ensureHelper(ctx)) ShellClient.call(ctx, cmd, timeoutMs) else null
+
+    /** Увімкнути запис екрана: плитка + підтвердити діалог Samsung «Розпочати запис». */
+    suspend fun startScreenRecord(ctx: Context): Result<String> = runCatching {
+        val r = helperCmd(ctx, "start-record", 20_000)
+        lastLog = "start-record → ${r ?: lastLog}"
         r ?: throw IllegalStateException(lastLog)
     }
+
+    /** Зупинити запис екрана через помічника (кнопка «Зупинити» в діалозі або плитка). */
+    suspend fun stopScreenRecord(ctx: Context): Result<String> = runCatching {
+        val r = helperCmd(ctx, "stop-record", 15_000)
+        lastLog = "stop-record → ${r ?: lastLog}"
+        r ?: throw IllegalStateException(lastLog)
+    }
+
+    /** Застаріле: просто клік плитки (лишаю для сумісності). */
+    suspend fun clickScreenRecordTile(ctx: Context): Result<String> = startScreenRecord(ctx)
 }
