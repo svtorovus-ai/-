@@ -121,6 +121,9 @@ fun SetupScreen(tick: Int, act: MainActivity) {
                 when (item.key) {
                     "mic", "phone", "notif" -> act.requestPerms()
                     "model" -> Toast.makeText(ctx, "Налаштування → Модель розпізнавання", Toast.LENGTH_SHORT).show()
+                    "a11y" -> if (!item.ok && Setup.managedByOrg(ctx))
+                        Toast.makeText(ctx, "Заблоковано адміністратором пристрою — тут я безсилий", Toast.LENGTH_LONG).show()
+                    else Setup.intentFor(ctx, item.key)?.let { runCatching { ctx.startActivity(it) } }
                     else -> Setup.intentFor(ctx, item.key)?.let { runCatching { ctx.startActivity(it) } }
                 }
             }) {

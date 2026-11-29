@@ -50,6 +50,11 @@ object Setup {
         return splitter.any { ComponentName.unflattenFromString(it) == me }
     }
 
+    /** Є сторонній адміністратор пристрою (MaaS360, Intune, Knox Manage…) — він і блокує спецможливості. */
+    fun managedByOrg(ctx: Context): Boolean =
+        ctx.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+            .activeAdmins.orEmpty().any { it.packageName != ctx.packageName }
+
     fun batteryOk(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
 
     fun items(ctx: Context): List<SetupItem> {
@@ -64,7 +69,13 @@ object Setup {
                 Environment.isExternalStorageManager(), true),
             SetupItem("listener", "Доступ до сповіщень", "Відрізнити дзвінок у WhatsApp/Signal/Telegram від голосового і взяти ім'я контакту",
                 notifListenerOn(ctx), false),
-            SetupItem("a11y", "Спеціальні можливості → CallNotes",
+            if (!accessibilityOn(ctx) && managedByOrg(ctx))
+                SetupItem("a11y", "Спеціальні можливості — заблоковано адміністратором",
+                    "Телефоном керує MDM (MaaS360/Knox), і він забороняє сторонні сервіси доступності для всього пристрою. " +
+                        "Звичайні дзвінки це не зачіпає (їх пише Samsung). Месенджери: зроби тестовий дзвінок на гучному — " +
+                        "якщо в записі буде «Android глушив мікрофон», без дозволу адміна месенджери не запишуться.",
+                    false, false)
+            else SetupItem("a11y", "Спеціальні можливості → CallNotes",
                 "Без цього Android глушить мікрофон під час дзвінка в месенджері. Якщо перемикач сірий: Налаштування → Програми → CallNotes → ⋮ → «Дозволити обмежені налаштування»",
                 accessibilityOn(ctx), true),
             SetupItem("battery", "Батарея: без обмежень", "Інакше Samsung приспить вартового і дзвінок не запишеться", batteryOk(ctx), true),
