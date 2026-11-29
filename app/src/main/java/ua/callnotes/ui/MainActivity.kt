@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
@@ -109,7 +110,8 @@ class MainActivity : ComponentActivity() {
                 NavigationBar {
                     NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Shield, null) }, label = { Text("Старт") })
                     NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Записи") })
-                    NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Налаштування") })
+                    NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Налашт.") })
+                    NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.AutoMirrored.Filled.ReceiptLong, null) }, label = { Text("Логи") })
                 }
             },
         ) { pad ->
@@ -117,7 +119,8 @@ class MainActivity : ComponentActivity() {
                 when (tab) {
                     0 -> SetupScreen(tick, this@MainActivity)
                     1 -> RecordsScreen(onOpen = { openRec.value = it })
-                    else -> SettingsScreen(tick)
+                    2 -> SettingsScreen(tick)
+                    else -> LogsScreen()
                 }
             }
         }

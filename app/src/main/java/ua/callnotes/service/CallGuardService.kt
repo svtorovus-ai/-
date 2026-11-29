@@ -23,6 +23,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ua.callnotes.core.CallRecord
+import ua.callnotes.core.Diag
 import ua.callnotes.core.Notifier
 import ua.callnotes.core.Prefs
 import ua.callnotes.core.RecState
@@ -147,7 +148,7 @@ class CallGuardService : Service() {
     private fun onGsmState(state: Int) {
         val prev = gsmState
         gsmState = state
-        Log.i(TAG, "GSM $prev -> $state")
+        Diag.i(TAG, "GSM $prev -> $state")
         when (state) {
             TelephonyManager.CALL_STATE_RINGING -> if (prev == TelephonyManager.CALL_STATE_IDLE) gsmIncoming = true
             TelephonyManager.CALL_STATE_OFFHOOK -> {
@@ -163,7 +164,7 @@ class CallGuardService : Service() {
     }
 
     private fun onAudioMode(mode: Int) {
-        Log.i(TAG, "audio mode -> $mode")
+        Diag.i(TAG, "audio mode -> $mode")
         when (mode) {
             AudioManager.MODE_RINGTONE -> ringSeenAt = System.currentTimeMillis()
             AudioManager.MODE_IN_COMMUNICATION -> {
@@ -214,6 +215,7 @@ class CallGuardService : Service() {
 
         val s = Session(rec, kind, recorder).also { it.sawCallNotification = sawNotif }
         session = s
+        Diag.i(TAG, "старт сесії: $kind ${rec.appLabel} ${rec.direction} id=${rec.id} viaScreen=$viaScreen")
         Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
         var screenSeen = false
         if (viaScreen && !ScreenRecordings.recordingNow(now - 60_000)) {
@@ -229,9 +231,9 @@ class CallGuardService : Service() {
                     var started = false
                     repeat(8) { if (!started && session === s) { delay(1000); started = ScreenRecordings.recordingNow(now - 60_000) } }
                     if (!started && session === s) {
-                        Log.w(TAG, "ADB click-tile не запустив запис: ${r.exceptionOrNull()?.message ?: AdbShell.lastLog}")
+                        Diag.w(TAG, "ADB click-tile не запустив запис: ${r.exceptionOrNull()?.message ?: AdbShell.lastLog}")
                         manualFallback()
-                    }
+                    } else if (started) Diag.i(TAG, "запис екрана пішов через ADB")
                 }
             } else manualFallback()
         }
@@ -259,6 +261,7 @@ class CallGuardService : Service() {
     private fun endSession() {
         val s = session ?: return
         session = null
+        Diag.i(TAG, "кінець сесії: ${s.kind} ${s.rec.appLabel} ${s.rec.durationSec}с screenDuringCall=${s.screenDuringCall}")
         s.poller?.cancel()
         val rec = s.rec
         rec.endedAt = System.currentTimeMillis()

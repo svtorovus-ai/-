@@ -588,3 +588,43 @@ private fun ScreenRecorderTest() {
         Text(t, style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+// ============================================================== Логи
+
+@Composable
+fun LogsScreen() {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var auto by remember { mutableStateOf(true) }
+    LaunchedEffect(auto) { while (auto) { text = ua.callnotes.core.Diag.full(); delay(1500) } }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Журнал подій", style = MaterialTheme.typography.titleMedium)
+        Text(ua.callnotes.core.Diag.path(), style = MaterialTheme.typography.labelSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("CallNotes log", ua.callnotes.core.Diag.full()))
+                Toast.makeText(ctx, "Лог скопійовано", Toast.LENGTH_SHORT).show()
+            }) { Text("Скопіювати") }
+            OutlinedButton(onClick = {
+                val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, ua.callnotes.core.Diag.full())
+                ctx.startActivity(android.content.Intent.createChooser(i, "Надіслати лог"))
+            }) { Text("Поділитись") }
+            OutlinedButton(onClick = { ua.callnotes.core.Diag.clear(); text = "" }) { Text("Очистити") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = auto, onCheckedChange = { auto = it })
+            Text("Оновлювати наживо", style = MaterialTheme.typography.bodySmall)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        SelectionContainer(Modifier.weight(1f)) {
+            Text(
+                text.ifEmpty { "Поки порожньо. Зроби дзвінок або натисни «Тест» у налаштуваннях." },
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        }
+    }
+}

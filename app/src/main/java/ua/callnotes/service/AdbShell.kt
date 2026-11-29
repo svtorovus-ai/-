@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import ua.callnotes.core.Diag
 import ua.callnotes.shell.ShellClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,7 +57,8 @@ object AdbShell {
     private const val SECURE_PERM = "android.permission.WRITE_SECURE_SETTINGS"
     private val lock = Mutex()
 
-    @Volatile var lastLog: String = ""; private set
+    @Volatile var lastLog: String = ""
+        private set(v) { field = v; Diag.i("AdbShell", v) }
 
     private class Manager(ctx: Context) : AbsAdbConnectionManager() {
         private val dir = File(ctx.filesDir, "adb").apply { mkdirs() }
@@ -146,6 +148,7 @@ object AdbShell {
             try {
                 val p = port ?: discoverPort(ctx, "_adb-tls-pairing._tcp")
                     ?: return@withLock "❌ Не бачу вікна «Підключення за кодом». Відкрий його і повтори."
+                Diag.i("AdbShell", "pair: порт=$p")
                 val ok = manager(ctx).pair("127.0.0.1", p, code.trim())
                 if (!ok) return@withLock "❌ Код не підійшов"
                 File(ctx.filesDir, "adb/paired").writeText(System.currentTimeMillis().toString())
@@ -176,11 +179,13 @@ object AdbShell {
             }
         }
         runCatching { stream.close() }
+        Diag.i("AdbShell", "shell: $cmd → ${out.toString().trim().take(300).ifEmpty { "ok" }}")
         lastLog = "$cmd → ${out.toString().trim().ifEmpty { "ok" }}"
         return out.toString()
     }
 
     private suspend fun connect(ctx: Context, m: Manager) {
+        Diag.i("AdbShell", "connect: wifiDbg=${wirelessOn(ctx)} secure=${hasSecureSettings(ctx)}")
         if (!wirelessOn(ctx)) {
             if (!hasSecureSettings(ctx)) throw IllegalStateException("Бездротове налагодження вимкнене, а вмикати його сам я ще не маю права")
             Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 1)
@@ -189,6 +194,7 @@ object AdbShell {
         }
         val port = discoverPort(ctx, "_adb-tls-connect._tcp", 6_000)
             ?: throw IllegalStateException("Не знайшов порт бездротового налагодження (Wi-Fi вимкнений?)")
+        Diag.i("AdbShell", "connect: adbd порт=$port")
         if (!m.connect("127.0.0.1", port)) throw IllegalStateException("adbd не пустив (спарювання злетіло?)")
     }
 
@@ -222,6 +228,7 @@ object AdbShell {
         val wasOn = wirelessOn(ctx)
         return try {
             if (running != null) ShellClient.call(ctx, "quit", 2_000) // старша версія після оновлення
+            Diag.i("AdbShell", "ensureHelper: запускаю app_process want=$want")
             val ai = ctx.applicationInfo
             // аргументи процесу інші додатки не бачать (hidepid), тож токен у командному рядку безпечний
             val cmd = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +

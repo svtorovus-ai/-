@@ -89,6 +89,7 @@ object Transcriber {
     }
 
     private fun fail(ctx: Context, rec: CallRecord, why: String) {
+        Diag.e("Transcriber", "провал ${rec.id}: $why")
         rec.state = RecState.FAILED
         rec.warning = why
         Records.write(rec)
@@ -103,6 +104,7 @@ object Transcriber {
 
         val decoder = AudioDecoder(audio)
         val totalMs = decoder.durationMs().coerceAtLeast(1)
+        Diag.i("Transcriber", "старт ${rec.id}: ${audio.name} ${audio.length()/1024}КБ ~${totalMs/1000}с модель=${Models.byId(prefs.model).title}")
         val lang = prefs.language
         val prompt = when (lang) {
             "uk" -> "Телефонна розмова. Говоримо українською."
@@ -138,6 +140,7 @@ object Transcriber {
         tmp.renameTo(rec.segmentsFile)
         rec.keyPoints = TranscriptFormat.keyPointsText(KeyPoints.extract(all))
         rec.language = lang
+        Diag.i("Transcriber", "готово ${rec.id}: сегментів=${all.size}")
         rec.state = RecState.DONE
         rec.progress = 100
         rec.transcriptFile.writeText(TranscriptFormat.document(rec, all, true))

@@ -97,3 +97,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties   # потрібні SDK 36, NDK
 - `service/CallNotificationListener.kt`: хто дзвонить і з якого месенджера.
 - `core/Transcriber.kt` + `whisper/*` + `cpp/whisper_jni.cpp`: офлайн-розшифровка whisper.cpp (сабмодуль `third_party/whisper.cpp`).
 - `core/KeyPoints.kt`: локальні тези.
+
+## Логи
+
+Усе, що робить CallNotes (дзвінки, запис екрана, помічник, ADB, розшифровка, збої), пишеться у вкладку **«Логи»** і у файл `Documents/CallNotes/logs/callnotes.log`. Лог переживає перевстановлення додатка. Якщо щось не працює: **Логи → «Скопіювати»** (або «Поділитись») і надішли текст. Кнопка «Очистити» — обнулити перед новою спробою.
