@@ -12,3 +12,6 @@
 -dontwarn android.sun.**
 -dontwarn sun.**
 -dontwarn org.conscrypt.**
+
+# Помічник запускається через app_process за іменем класу
+-keep class ua.callnotes.shell.ShellServer { public static void main(java.lang.String[]); }

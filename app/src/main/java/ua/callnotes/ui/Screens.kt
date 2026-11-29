@@ -444,11 +444,22 @@ private fun AdbSetupCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Повна автоматика: бездротове налагодження", fontWeight = FontWeight.SemiBold)
+            var helper by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(tick) { while (true) { helper = AdbShell.helperAlive(ctx); delay(3000) } }
             Text(
                 (if (paired) "✅ Спарено" else "❌ Не спарено") + " · " +
-                    (if (secure) "✅ вмикаю налагодження сам" else "❌ вмикати налагодження сам не можу"),
+                    (if (secure) "✅ вмикаю налагодження сам" else "❌ вмикати налагодження сам не можу") + "\n" +
+                    when (helper) {
+                        true -> "✅ Помічник працює (Wi-Fi не потрібен до перезавантаження)"
+                        false -> "⏸ Помічник не запущений — підніму сам при першому Wi-Fi"
+                        null -> "…"
+                    },
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (paired && helper == false) TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch { status = if (AdbShell.ensureHelper(ctx)) "✅ Помічник запущений" else "❌ ${AdbShell.lastLog}"; busy = false; tick++ }
+            }) { Text("Запустити помічника зараз (потрібен Wi-Fi)") }
             if (!paired) Text(
                 "Разово: розділи екран (Fold). Зліва — Налаштування → Параметри розробника → Бездротове налагодження → " +
                     "увімкни → «Підключити пристрій за кодом». Справа тут — введи 6 цифр і «Спарити». Порт знайду сам.",
@@ -465,6 +476,11 @@ private fun AdbSetupCard() {
                     scope.launch {
                         status = "Шукаю вікно спарювання…"
                         status = AdbShell.pair(ctx, code, null)
+                        if (status.startsWith("✅")) {
+                            status += "\nЗапускаю помічника…"
+                            status = status.substringBeforeLast("\n") + "\n" +
+                                (if (AdbShell.ensureHelper(ctx)) "✅ Помічник працює — тепер і без Wi-Fi до перезавантаження" else "❌ ${AdbShell.lastLog}")
+                        }
                         busy = false; tick++
                     }
                 }) { Text(if (paired) "Перепарити" else "Спарити") }

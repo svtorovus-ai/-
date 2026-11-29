@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import ua.callnotes.shell.ShellClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -193,10 +194,54 @@ object AdbShell {
 
     fun disconnectQuietly() { runCatching { mgr?.disconnect() } }
 
-    /** Натиснути плитку «Запис екрана». */
+    private fun versionCode(ctx: Context): Long =
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
+
+    private fun onWifi(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        return cm.allNetworks.any { n -> cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+    }
+
+    suspend fun helperAlive(ctx: Context) = ShellClient.aliveVersion(ctx) == versionCode(ctx)
+
+    /**
+     * Переконатись, що помічник із правами оболонки запущений. Потребує Wi-Fi лише якщо
+     * помічника нема (після перезавантаження/оновлення CallNotes). Бездротове налагодження,
+     * якщо ми його вмикали, після старту вимикаємо назад.
+     */
+    suspend fun ensureHelper(ctx: Context): Boolean {
+        val want = versionCode(ctx)
+        val running = ShellClient.aliveVersion(ctx)
+        if (running == want) return true
+        if (!pairedFlag(ctx)) { lastLog = "помічник: не спарено"; return false }
+        if (!onWifi(ctx)) { lastLog = "помічник не запущений, а для запуску потрібен Wi-Fi (раз після перезавантаження)"; return false }
+        val wasOn = wirelessOn(ctx)
+        return try {
+            if (running != null) ShellClient.call(ctx, "quit", 2_000) // старша версія після оновлення
+            val ai = ctx.applicationInfo
+            // аргументи процесу інші додатки не бачать (hidepid), тож токен у командному рядку безпечний
+            val cmd = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +
+                "ua.callnotes.shell.ShellServer ${ShellClient.token(ctx)} $want"
+            shell(ctx, "setsid sh -c '$cmd' </dev/null >/dev/null 2>&1 &")
+            disconnectQuietly()
+            var ok = false
+            repeat(15) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+            lastLog = if (ok) "помічник запущений" else "помічник не піднявся (${lastLog})"
+            ok
+        } catch (e: Exception) {
+            lastLog = "помічник: ${e.javaClass.simpleName}: ${e.message}"
+            disconnectQuietly()
+            false
+        } finally {
+            if (!wasOn && hasSecureSettings(ctx)) runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 0) }
+        }
+    }
+
+    /** Натиснути плитку «Запис екрана»: через помічника (працює без Wi-Fi), якщо треба — підняти його. */
     suspend fun clickScreenRecordTile(ctx: Context): Result<String> = runCatching {
-        val out = shell(ctx, "cmd statusbar click-tile $TILE")
-        disconnectQuietly()
-        out
-    }.onFailure { lastLog = "click-tile: ${it.javaClass.simpleName}: ${it.message}"; disconnectQuietly() }
+        val r = ShellClient.call(ctx, "click-record-tile")
+            ?: if (ensureHelper(ctx)) ShellClient.call(ctx, "click-record-tile") else null
+        lastLog = "click-tile → ${r ?: lastLog}"
+        r ?: throw IllegalStateException(lastLog)
+    }
 }

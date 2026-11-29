@@ -65,6 +65,15 @@ class CallGuardService : Service() {
         override fun onCallStateChanged(state: Int) = onGsmState(state)
     }
     private val modeListener = AudioManager.OnModeChangedListener { onAudioMode(it) }
+    private val wifiCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            if (!prefs.adbAuto || !AdbShell.pairedFlag(this@CallGuardService)) return
+            scope.launch {
+                delay(3_000) // хай Wi-Fi устаканиться
+                if (session == null) AdbShell.ensureHelper(this@CallGuardService)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,6 +98,12 @@ class CallGuardService : Service() {
             }
         } else Log.w(TAG, "READ_PHONE_STATE не дали — звичайні дзвінки не ловлю")
         audio.addOnModeChangedListener(mainExecutor, modeListener)
+        // Після перезавантаження помічник мертвий — піднімаємо його при першому ж Wi-Fi
+        getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
+            android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
+            wifiCallback,
+        )
+        scope.launch { if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.ensureHelper(this@CallGuardService) }
 
         // Що обірвалось при минулому вбивстві процесу — допитуємо користувача
         Records.recoverStale()
@@ -112,6 +127,7 @@ class CallGuardService : Service() {
         running = false
         telephony?.unregisterTelephonyCallback(callCallback)
         audio.removeOnModeChangedListener(modeListener)
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(wifiCallback) }
         session?.let { s ->
             s.poller?.cancel()
             s.recorder?.stop()
