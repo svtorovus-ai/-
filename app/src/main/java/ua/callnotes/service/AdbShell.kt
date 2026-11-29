@@ -226,11 +226,20 @@ object AdbShell {
             // аргументи процесу інші додатки не бачать (hidepid), тож токен у командному рядку безпечний
             val cmd = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +
                 "ua.callnotes.shell.ShellServer ${ShellClient.token(ctx)} $want"
-            shell(ctx, "setsid sh -c '$cmd' </dev/null >/dev/null 2>&1 &")
-            disconnectQuietly()
+            val log = "/data/local/tmp/callnotes_shell.log"
+            // setsid — щоб помічник пережив закриття ADB-сесії; nohup — запасний, якщо setsid нема
+            shell(ctx, "rm -f $log; (setsid sh -c '$cmd' || nohup sh -c '$cmd') </dev/null >$log 2>&1 &")
             var ok = false
-            repeat(15) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
-            lastLog = if (ok) "помічник запущений" else "помічник не піднявся (${lastLog})"
+            repeat(20) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+            if (!ok) {
+                // збираємо докази, поки ADB ще підключений
+                val diag = runCatching {
+                    shell(ctx, "echo '--- log:'; cat $log; echo '--- ps:'; ps -A -o PID,USER,NAME | grep -i -e callnotes -e app_process; " +
+                        "echo '--- tools:'; command -v setsid nohup app_process; echo '--- port:'; (cat /proc/net/tcp; cat /proc/net/tcp6) 2>/dev/null | grep -i ':B86D'")
+                }.getOrElse { "діагностика: ${it.message}" }
+                lastLog = "помічник не піднявся.\n" + diag.trim().take(1500)
+            } else lastLog = "помічник запущений"
+            disconnectQuietly()
             ok
         } catch (e: Exception) {
             lastLog = "помічник: ${e.javaClass.simpleName}: ${e.message}"

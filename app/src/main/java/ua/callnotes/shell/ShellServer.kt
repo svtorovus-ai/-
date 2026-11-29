@@ -21,14 +21,17 @@ object ShellServer {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        val token = args.getOrNull(0)?.takeIf { it.length >= 16 } ?: exitProcess(2)
+        System.err.println("callnotes_shell: start, args=${args.size}")
+        val token = args.getOrNull(0)?.takeIf { it.length >= 16 } ?: run { System.err.println("bad token arg"); exitProcess(2) }
         val version = args.getOrNull(1) ?: "0"
         val server = try {
             // reuseAddress — щоб після quit/оновлення новий помічник міг одразу зайняти порт (без TIME_WAIT)
             ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 8) }
         } catch (e: Exception) {
-            exitProcess(0) // вже запущений інший екземпляр
+            System.err.println("bind failed (вже запущений?): $e")
+            exitProcess(0)
         }
+        System.err.println("listening 127.0.0.1:$PORT")
         while (true) {
             val s = try { server.accept() } catch (e: Exception) { continue }
             thread { handle(s, token, version) }
