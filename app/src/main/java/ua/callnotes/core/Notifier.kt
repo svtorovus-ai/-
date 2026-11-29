@@ -77,6 +77,25 @@ object Notifier {
         ctx.getSystemService(NotificationManager::class.java).notify(rec.id.hashCode(), n)
     }
 
+    const val ID_SCREEN_REMINDER = 7
+
+    /** На початку дзвінка в месенджері: «увімкни запис екрана». */
+    fun remindScreen(ctx: Context, app: String) {
+        val n = NotificationCompat.Builder(ctx, CH_ASK)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("🔴 $app: увімкни «Запис екрана»")
+            .setContentText("Шторка → Запис екрана (звук: мультимедіа та мікрофон). Зупини після дзвінка.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setTimeoutAfter(120_000)
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(ID_SCREEN_REMINDER, n)
+    }
+
+    fun cancelScreenReminder(ctx: Context) =
+        ctx.getSystemService(NotificationManager::class.java).cancel(ID_SCREEN_REMINDER)
+
     fun cancel(ctx: Context, rec: String) =
         ctx.getSystemService(NotificationManager::class.java).cancel(rec.hashCode())
 

@@ -20,6 +20,21 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("rec_voip", true)
         set(v) = sp.edit().putBoolean("rec_voip", v).apply()
 
+    /** Месенджери: SCREEN — брати звук із вбудованого «Запису екрана» Samsung (обидві сторони); MIC — свій мікрофон. */
+    var voipMode: String
+        get() = sp.getString("voip_mode", VOIP_SCREEN)!!
+        set(v) = sp.edit().putString("voip_mode", v).apply()
+
+    /** Нагадувати ввімкнути запис екрана на початку дзвінка в месенджері. */
+    var remindScreen: Boolean
+        get() = sp.getBoolean("remind_screen", true)
+        set(v) = sp.edit().putBoolean("remind_screen", v).apply()
+
+    /** Скільки хвилин після дзвінка чекати, поки зупиниш запис екрана. */
+    var screenWaitMin: Int
+        get() = sp.getInt("screen_wait", 15)
+        set(v) = sp.edit().putInt("screen_wait", v).apply()
+
     /** android.media.MediaRecorder.AudioSource.* */
     var audioSource: Int
         get() = sp.getInt("audio_source", android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION)
@@ -63,5 +78,7 @@ class Prefs(ctx: Context) {
     companion object {
         const val GSM_SAMSUNG = "samsung"
         const val GSM_OWN = "own"
+        const val VOIP_SCREEN = "screen"
+        const val VOIP_MIC = "mic"
     }
 }

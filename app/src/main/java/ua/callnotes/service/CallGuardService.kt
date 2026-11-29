@@ -184,7 +184,8 @@ class CallGuardService : Service() {
             rec.contact = n?.contact
         }
 
-        val ownRecording = kind == Kind.VOIP || prefs.gsmMode == Prefs.GSM_OWN
+        val viaScreen = kind == Kind.VOIP && prefs.voipMode == Prefs.VOIP_SCREEN
+        val ownRecording = if (kind == Kind.VOIP) !viaScreen else prefs.gsmMode == Prefs.GSM_OWN
         val recorder = if (ownRecording) CallRecorder(this) else null
         if (recorder != null) {
             val f = File(rec.dir, "audio.m4a")
@@ -196,11 +197,18 @@ class CallGuardService : Service() {
         val s = Session(rec, kind, recorder).also { it.sawCallNotification = sawNotif }
         session = s
         Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
+        var screenSeen = false
+        if (viaScreen && prefs.remindScreen && !ScreenRecordings.recordingNow(now - 60_000)) Notifier.remindScreen(this, rec.appLabel)
 
         s.poller = scope.launch {
             while (isActive) {
                 delay(1000)
                 recorder?.poll()
+                if (viaScreen && !screenSeen && ScreenRecordings.recordingNow(now - 60_000)) {
+                    screenSeen = true
+                    Notifier.cancelScreenReminder(this@CallGuardService)
+                    Notifier.updateGuard(this@CallGuardService, "● Запис екрана йде: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
+                }
                 if (kind == Kind.VOIP) {
                     CallNotificationListener.recentCall(10_000)?.let { n ->
                         s.sawCallNotification = true
@@ -218,6 +226,7 @@ class CallGuardService : Service() {
         val rec = s.rec
         rec.endedAt = System.currentTimeMillis()
         val ownFile = s.recorder?.stop()
+        Notifier.cancelScreenReminder(this)
         Notifier.updateGuard(this, idleText())
 
         scope.launch {
@@ -231,7 +240,33 @@ class CallGuardService : Service() {
 
             if (s.kind == Kind.GSM) fillFromCallLog(rec)
 
-            if (s.recorder == null) {
+            if (s.recorder == null && s.kind == Kind.VOIP) {
+                Notifier.updateGuard(this@CallGuardService, "Чекаю, поки зупиниш запис екрана…")
+                val video = ScreenRecordings.await(rec.startedAt, rec.endedAt, prefs.screenWaitMin * 60_000L)
+                Notifier.updateGuard(this@CallGuardService, idleText())
+                if (video != null) {
+                    ScreenRecordings.claim(video)
+                    val dst = File(rec.dir, "audio.m4a")
+                    val ok = withContext(Dispatchers.IO) {
+                        ScreenRecordings.extractAudio(video, dst) ||
+                            // не вийшло витягти доріжку — беремо відео цілим, декодер розбереться
+                            runCatching { video.copyTo(File(rec.dir, "audio." + video.extension.lowercase()), overwrite = true) }.isSuccess
+                    }
+                    if (ok) {
+                        rec.audioName = if (dst.exists()) dst.name else "audio." + video.extension.lowercase()
+                        rec.originalPath = video.absolutePath
+                    }
+                }
+                if (rec.audio == null) {
+                    Records.discard(rec.id)
+                    Notifier.info(
+                        this@CallGuardService, rec.id.hashCode(), "${rec.appLabel}: розмова не записана",
+                        "Не знайшов запису екрана для ${rec.who}. На початку дзвінка: шторка → «Запис екрана» " +
+                            "(звук: мультимедіа та мікрофон), після дзвінка — зупини.",
+                    )
+                    return@launch
+                }
+            } else if (s.recorder == null) {
                 val sam = SamsungRecordings.await(this@CallGuardService, rec.startedAt)
                 if (sam != null) {
                     SamsungRecordings.claim(sam)
@@ -299,7 +334,11 @@ class CallGuardService : Service() {
 
     private fun idleText(): String {
         val gsm = if (prefs.gsmMode == Prefs.GSM_SAMSUNG) "GSM: запис Samsung" else "GSM: свій запис"
-        val voip = if (prefs.recordVoip) "месенджери: так" else "месенджери: ні"
+        val voip = when {
+            !prefs.recordVoip -> "месенджери: ні"
+            prefs.voipMode == Prefs.VOIP_SCREEN -> "месенджери: запис екрана"
+            else -> "месенджери: мікрофон"
+        }
         return "Чекаю дзвінків · $gsm · $voip"
     }
 

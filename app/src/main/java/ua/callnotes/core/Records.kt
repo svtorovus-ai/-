@@ -156,9 +156,12 @@ object Records {
     private fun deleteOriginal(rec: CallRecord) {
         val p = rec.originalPath ?: return
         val f = File(p)
-        // Видаляємо оригінал тільки якщо копія точно на місці і того ж розміру
+        // Видаляємо оригінал тільки якщо копія точно на місці: той самий формат — той самий розмір;
+        // звук, витягнутий з відео запису екрана, — просто непорожній
         val copy = rec.audio
-        if (f.exists() && copy != null && copy.length() == f.length()) {
+        val sameFormat = copy != null && copy.extension.equals(f.extension, ignoreCase = true)
+        val copyOk = copy != null && (if (sameFormat) copy.length() == f.length() else copy.length() > 1024)
+        if (f.exists() && copyOk) {
             if (f.delete()) {
                 MediaScannerConnection.scanFile(app, arrayOf(p), null, null)
                 rec.originalPath = null

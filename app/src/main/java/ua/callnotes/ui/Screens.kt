@@ -148,7 +148,7 @@ fun SetupScreen(tick: Int, act: MainActivity) {
                 Text(
                     "1. Телефон → ⋮ → Налаштування → Запис викликів → «Автоматично записувати виклики» → Усі виклики.\n" +
                         "2. Налаштування → Акумулятор → Обмеження фонового використання → «Ніколи не присипляти» → додай CallNotes.\n" +
-                        "3. Для месенджерів співрозмовника чути тільки на гучному зв'язку — без root Android не віддає звук дзвінка іншим додаткам.",
+                        "3. Месенджери: на початку дзвінка шторка → «Запис екрана» (звук: «Звуки мультимедіа та мікрофон»), після дзвінка — зупини. Решту CallNotes зробить сам.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextButton(onClick = { Setup.intentFor(ctx, "appinfo")?.let(ctx::startActivity) }) { Text("Відкрити «Про додаток»") }
@@ -362,11 +362,18 @@ fun SettingsScreen(tick: Int) {
         Section("Звичайні дзвінки (GSM)")
         Radio("Брати запис Samsung (обидві сторони, рекомендую)", p.gsmMode == Prefs.GSM_SAMSUNG) { p.gsmMode = Prefs.GSM_SAMSUNG; refresh++ }
         Radio("Писати самому з мікрофона (якщо Samsung не пише)", p.gsmMode == Prefs.GSM_OWN) { p.gsmMode = Prefs.GSM_OWN; refresh++ }
-        Toggle("Видаляти оригінал Samsung після копіювання", p.deleteSamsungOriginal) { p.deleteSamsungOriginal = it; refresh++ }
+        Toggle("Видаляти оригінал Samsung після копіювання (запис дзвінка / відео запису екрана)", p.deleteSamsungOriginal) { p.deleteSamsungOriginal = it; refresh++ }
 
         Section("Месенджери (WhatsApp, Signal, Telegram, Viber…)")
         Toggle("Записувати дзвінки в месенджерах", p.recordVoip) { p.recordVoip = it; refresh++ }
-        Text("Джерело звуку (якщо запис тихий — пробуй інше):", style = MaterialTheme.typography.bodySmall)
+        Radio("Через «Запис екрана» Samsung (обидві сторони, рекомендую)", p.voipMode == Prefs.VOIP_SCREEN) { p.voipMode = Prefs.VOIP_SCREEN; refresh++ }
+        Radio("Свій мікрофон (співрозмовника чути лише на гучному)", p.voipMode == Prefs.VOIP_MIC) { p.voipMode = Prefs.VOIP_MIC; refresh++ }
+        if (p.voipMode == Prefs.VOIP_SCREEN) {
+            Toggle("Нагадувати ввімкнути запис екрана на початку дзвінка", p.remindScreen) { p.remindScreen = it; refresh++ }
+            Text("Чекати зупинки запису екрана після дзвінка: ${p.screenWaitMin} хв", style = MaterialTheme.typography.bodySmall)
+            Slider(value = p.screenWaitMin.toFloat(), onValueChange = { p.screenWaitMin = it.toInt().coerceAtLeast(1); refresh++ }, valueRange = 1f..60f)
+        }
+        Text("Джерело звуку для режиму «мікрофон» і GSM «писати самому»:", style = MaterialTheme.typography.bodySmall)
         listOf(
             MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION (за замовчуванням)",
             MediaRecorder.AudioSource.MIC to "MIC",

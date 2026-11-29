@@ -69,7 +69,12 @@ object Setup {
                 Environment.isExternalStorageManager(), true),
             SetupItem("listener", "Доступ до сповіщень", "Відрізнити дзвінок у WhatsApp/Signal/Telegram від голосового і взяти ім'я контакту",
                 notifListenerOn(ctx), false),
-            if (!accessibilityOn(ctx) && managedByOrg(ctx))
+            if (!accessibilityOn(ctx) && prefs.voipMode == Prefs.VOIP_SCREEN)
+                SetupItem("a11y", "Спеціальні можливості — не потрібні",
+                    "Месенджери пишуться через «Запис екрана» Samsung, мікрофон CallNotes не використовується. " +
+                        (if (managedByOrg(ctx)) "Тому блокування від MaaS360 нам до одного місця." else ""),
+                    true, false)
+            else if (!accessibilityOn(ctx) && managedByOrg(ctx))
                 SetupItem("a11y", "Спеціальні можливості — заблоковано адміністратором",
                     "Телефоном керує MDM (MaaS360/Knox), і він забороняє сторонні сервіси доступності для всього пристрою. " +
                         "Звичайні дзвінки це не зачіпає (їх пише Samsung). Месенджери: зроби тестовий дзвінок на гучному — " +
