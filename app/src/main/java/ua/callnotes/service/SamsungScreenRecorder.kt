@@ -21,8 +21,9 @@ object SamsungScreenRecorder {
     private const val ACT_START = "com.samsung.android.app.screenrecorder.ACTION_START"
     private const val ACT_STOP = "com.samsung.android.app.screenrecorder.ACTION_STOP"
 
-    data class Comp(val pkg: String, val cls: String, val kind: String, val exported: Boolean) {
-        val short get() = "$kind ${cls.substringAfterLast('.')}${if (exported) "" else " (закрита)"}"
+    data class Comp(val pkg: String, val cls: String, val kind: String, val exported: Boolean, val perm: String? = null) {
+        val short get() = "$kind ${cls.substringAfterLast('.')}${if (exported) "" else " (закрита)"}" +
+            (perm?.let { " [дозвіл ${it.substringAfterLast('.')}]" } ?: "")
         val flat get() = "$pkg/$cls"
     }
 
@@ -41,16 +42,17 @@ object SamsungScreenRecorder {
         }.getOrDefault(emptyList())
         val re = Regex("screen.?record", RegexOption.IGNORE_CASE)
         return pkgs.flatMap { p ->
-            (p.activities.orEmpty().map { Comp(p.packageName, it.name, "A", it.exported) } +
-                p.services.orEmpty().map { Comp(p.packageName, it.name, "S", it.exported) } +
-                p.receivers.orEmpty().map { Comp(p.packageName, it.name, "R", it.exported) })
+            (p.activities.orEmpty().map { Comp(p.packageName, it.name, "A", it.exported, it.permission) } +
+                p.services.orEmpty().map { Comp(p.packageName, it.name, "S", it.exported, it.permission) } +
+                p.receivers.orEmpty().map { Comp(p.packageName, it.name, "R", it.exported, it.permission) })
                 .filter { re.containsMatchIn(it.cls) || (re.containsMatchIn(p.packageName)) }
         }
     }
 
     /** Порядок спроб: збережений робочий, потім відкриті активності з «start/trampoline/launch» у назві, потім решта відкритих. */
     fun startCandidates(ctx: Context): List<Comp> {
-        val acts = scan(ctx).filter { it.kind == "A" && it.exported }
+        // Плитки (TileService) системою захищені — їх пропускаємо; решту відкритих активностей і сервісів пробуємо
+        val acts = scan(ctx).filter { (it.kind == "A" || it.kind == "S") && it.exported && !it.cls.endsWith("Tile") }
         fun rank(c: Comp): Int {
             val n = c.cls.lowercase()
             return when {
@@ -72,20 +74,21 @@ object SamsungScreenRecorder {
             saved?.let { append("Робочий: ${it.substringAfterLast('.')}\n") }
             all.groupBy { it.pkg }.forEach { (pkg, list) ->
                 append(pkg).append(":\n")
-                list.forEach { append("  ").append(it.short).append('\n') }
+                list.forEach { append("  ").append(it.short).append('\n'); if (it.exported) append("    ").append(it.cls).append('\n') }
             }
         }.trim()
     }
 
     private fun launch(ctx: Context, c: Comp, action: String): Boolean = try {
-        ctx.startActivity(
-            Intent(action).setComponent(ComponentName(c.pkg, c.cls))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
-        )
+        val i = Intent(action).setComponent(ComponentName(c.pkg, c.cls))
+        if (c.kind == "S") {
+            // спершу звичайний старт; Android може не пустити фоновий старт чужого сервісу — тоді foreground-варіант
+            runCatching { ctx.startService(i) }.getOrElse { ctx.startForegroundService(i) }
+        } else ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         true
     } catch (e: Exception) {
         Log.w(TAG, "$action -> ${c.flat}: ${e.message}")
-        lastResult = "${c.cls.substringAfterLast('.')}: ${e.javaClass.simpleName}"
+        lastResult = "${c.cls.substringAfterLast('.')}: ${e.javaClass.simpleName} ${e.message?.take(140) ?: ""}"
         false
     }
 
@@ -113,7 +116,7 @@ object SamsungScreenRecorder {
         for ((i, c) in cands.withIndex()) {
             val t0 = System.currentTimeMillis()
             onStep("Пробую ${i + 1}/${cands.size}: ${c.cls.substringAfterLast('.')}")
-            if (!launch(ctx, c, ACT_START)) continue
+            if (!launch(ctx, c, ACT_START)) { onStep("${c.cls.substringAfterLast('.')}: ${lastResult.substringAfter(": ")}"); delay(600); continue }
             var started = false
             repeat(8) { if (!started) { delay(1000); started = ScreenRecordings.recordingNow(t0) } }
             if (started) {
