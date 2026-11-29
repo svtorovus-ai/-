@@ -45,8 +45,8 @@ class CallGuardService : Service() {
 
     private class Session(val rec: CallRecord, val kind: Kind, val recorder: CallRecorder?) {
         var sawCallNotification = false
-        /** Запис екрана запустили МИ — значить і зупиняти нам. */
-        var autoStartedScreen = false
+        /** Запис екрана йшов під час цього дзвінка — значить після дзвінка його зупиняємо ми. */
+        var screenDuringCall = false
         var poller: Job? = null
     }
 
@@ -201,17 +201,10 @@ class CallGuardService : Service() {
         Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
         var screenSeen = false
         if (viaScreen && !ScreenRecordings.recordingNow(now - 60_000)) {
-            if (prefs.autoScreen && SamsungScreenRecorder.canStartFromBackground(this) && SamsungScreenRecorder.start(this)) {
-                s.autoStartedScreen = true
-                // Перевіряємо по факту: за 8 с має з'явитись файл запису. Ні — значить Samsung проігнорував.
-                scope.launch {
-                    delay(8_000)
-                    if (session === s && !ScreenRecordings.recordingNow(now - 60_000)) {
-                        s.autoStartedScreen = false
-                        if (prefs.remindScreen) Notifier.remindScreen(this@CallGuardService, rec.appLabel)
-                    }
-                }
-            } else if (prefs.remindScreen) Notifier.remindScreen(this, rec.appLabel)
+            // Увімкнути запис екрана Samsung програмно не дає (усе закрито системними дозволами),
+            // тому розгортаємо шторку з плитками — лишається один тап по «Запис екрана».
+            if (prefs.remindScreen) Notifier.remindScreen(this, rec.appLabel)
+            if (prefs.autoScreen) QuickPanel.open(this)
         }
 
         s.poller = scope.launch {
@@ -220,6 +213,7 @@ class CallGuardService : Service() {
                 recorder?.poll()
                 if (viaScreen && !screenSeen && ScreenRecordings.recordingNow(now - 60_000)) {
                     screenSeen = true
+                    s.screenDuringCall = true
                     Notifier.cancelScreenReminder(this@CallGuardService)
                     Notifier.updateGuard(this@CallGuardService, "● Запис екрана йде: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
                 }
@@ -241,7 +235,10 @@ class CallGuardService : Service() {
         rec.endedAt = System.currentTimeMillis()
         val ownFile = s.recorder?.stop()
         Notifier.cancelScreenReminder(this)
-        if (s.autoStartedScreen) SamsungScreenRecorder.stop(this)
+        // Зупиняємо запис екрана кнопкою «Зупинити» з повідомлення Samsung (тільки якщо це справді дзвінок)
+        val stopScreen = s.screenDuringCall && prefs.autoStopScreen &&
+            (!CallNotificationListener.connected || s.sawCallNotification)
+        if (stopScreen) CallNotificationListener.stopScreenRecording()
         Notifier.updateGuard(this, idleText())
 
         scope.launch {
@@ -256,10 +253,14 @@ class CallGuardService : Service() {
             if (s.kind == Kind.GSM) fillFromCallLog(rec)
 
             if (s.recorder == null && s.kind == Kind.VOIP) {
-                if (s.autoStartedScreen) {
-                    delay(6_000)
-                    // ACTION_STOP Samsung міг проігнорувати — тоді просимо зупинити руками
-                    if (ScreenRecordings.recordingNow(rec.startedAt)) Notifier.remindStopScreen(this@CallGuardService)
+                if (stopScreen) {
+                    delay(3_000)
+                    // ще пишеться — пробуємо ще раз, потім просимо руками
+                    if (ScreenRecordings.recordingNow(rec.startedAt)) {
+                        CallNotificationListener.stopScreenRecording()
+                        delay(3_000)
+                        if (ScreenRecordings.recordingNow(rec.startedAt)) Notifier.remindStopScreen(this@CallGuardService)
+                    }
                 }
                 Notifier.updateGuard(this@CallGuardService, "Чекаю, поки зупиниш запис екрана…")
                 val video = ScreenRecordings.await(rec.startedAt, rec.endedAt, prefs.screenWaitMin * 60_000L)

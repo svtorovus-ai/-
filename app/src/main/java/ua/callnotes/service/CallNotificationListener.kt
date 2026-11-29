@@ -60,6 +60,33 @@ class CallNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        private const val SMARTCAPTURE = "com.samsung.android.app.smartcapture"
+        private val STOP_WORDS = listOf("зупин", "стоп", "stop", "остан", "заверш", "finish", "end")
+
+        /** Повідомлення Samsung «Йде запис екрана» (якщо воно є). */
+        fun screenRecordingNotification(): StatusBarNotification? = try {
+            instance?.activeNotifications?.firstOrNull { it.packageName == SMARTCAPTURE && it.isOngoing }
+        } catch (_: Exception) { null }
+
+        /**
+         * Тиснемо кнопку «Зупинити» в повідомленні запису екрана Samsung.
+         * PendingIntent з чужого повідомлення може надіслати будь-хто з доступом до сповіщень — це і є лазівка.
+         * @return опис, що натиснули, або null
+         */
+        fun stopScreenRecording(): String? {
+            val sbn = screenRecordingNotification() ?: return null
+            val actions = sbn.notification.actions.orEmpty()
+            val stop = actions.firstOrNull { a -> STOP_WORDS.any { a.title?.toString()?.lowercase()?.contains(it) == true } }
+                // нема підпису — у Samsung стоп зазвичай остання кнопка
+                ?: actions.lastOrNull()
+                ?: return null
+            return try { stop.actionIntent.send(); "«${stop.title}»" } catch (e: Exception) { null }
+        }
+
+        /** Для діагностики: які кнопки є в повідомленні запису екрана. */
+        fun screenRecordingActions(): String? =
+            screenRecordingNotification()?.notification?.actions?.joinToString { "«${it.title}»" }
+
         @Volatile var instance: CallNotificationListener? = null
         @Volatile var current: VoipCall? = null
         @Volatile var lastEnded: Long = 0

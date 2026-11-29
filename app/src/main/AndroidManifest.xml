@@ -16,16 +16,12 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- «Поверх інших програм»: тільки з ним Android дає запустити Запис екрана Samsung з фону -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- щоб знайти, як на цій версії One UI називається запуск запису екрана -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <!-- розгорнути шторку з плиткою «Запис екрана» на початку дзвінка -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 
     <!-- щоб бачити, чи стоїть Signal -->
     <queries>
         <package android:name="org.thoughtcrime.securesms" />
-        <package android:name="com.samsung.android.app.smartcapture" />
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />

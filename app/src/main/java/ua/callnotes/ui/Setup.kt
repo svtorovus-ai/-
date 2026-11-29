@@ -83,10 +83,6 @@ object Setup {
             else SetupItem("a11y", "Спеціальні можливості → CallNotes",
                 "Без цього Android глушить мікрофон під час дзвінка в месенджері. Якщо перемикач сірий: Налаштування → Програми → CallNotes → ⋮ → «Дозволити обмежені налаштування»",
                 accessibilityOn(ctx), true),
-            *(if (prefs.recordVoip && prefs.voipMode == Prefs.VOIP_SCREEN && prefs.autoScreen) arrayOf(
-                SetupItem("overlay", "Поверх інших програм",
-                    "Тільки з цим дозволом Android дає CallNotes самому вмикати «Запис екрана» під час дзвінка",
-                    Settings.canDrawOverlays(ctx), true)) else emptyArray()),
             SetupItem("battery", "Батарея: без обмежень", "Інакше Samsung приспить вартового і дзвінок не запишеться", batteryOk(ctx), true),
             SetupItem("model", "Модель розпізнавання (${model.title}, ${model.sizeMb} МБ)", "Розшифровка мови прямо на телефоні, без інтернету",
                 ModelManager.isReady(ctx, model), false),

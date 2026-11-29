@@ -80,7 +80,8 @@ import ua.callnotes.core.Transcriber
 import ua.callnotes.core.TranscriptFormat
 import ua.callnotes.service.CallGuardService
 import ua.callnotes.service.DecisionReceiver
-import ua.callnotes.service.SamsungScreenRecorder
+import ua.callnotes.service.QuickPanel
+import ua.callnotes.service.CallNotificationListener
 import ua.callnotes.service.ScreenRecordings
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -372,9 +373,10 @@ fun SettingsScreen(tick: Int) {
         Radio("Через «Запис екрана» Samsung (обидві сторони, рекомендую)", p.voipMode == Prefs.VOIP_SCREEN) { p.voipMode = Prefs.VOIP_SCREEN; refresh++ }
         Radio("Свій мікрофон (співрозмовника чути лише на гучному)", p.voipMode == Prefs.VOIP_MIC) { p.voipMode = Prefs.VOIP_MIC; refresh++ }
         if (p.voipMode == Prefs.VOIP_SCREEN) {
-            Toggle("Самому вмикати й вимикати запис екрана", p.autoScreen) { p.autoScreen = it; refresh++ }
+            Toggle("На старті дзвінка розгортати шторку з «Записом екрана»", p.autoScreen) { p.autoScreen = it; refresh++ }
+            Toggle("Після дзвінка зупиняти запис екрана самому", p.autoStopScreen) { p.autoStopScreen = it; refresh++ }
+            Toggle("Нагадування «тисни Запис екрана»", p.remindScreen) { p.remindScreen = it; refresh++ }
             ScreenRecorderTest()
-            Toggle("Якщо автозапуск не спрацював — нагадувати", p.remindScreen) { p.remindScreen = it; refresh++ }
             Text("Чекати зупинки запису екрана після дзвінка: ${p.screenWaitMin} хв", style = MaterialTheme.typography.bodySmall)
             Slider(value = p.screenWaitMin.toFloat(), onValueChange = { p.screenWaitMin = it.toInt().coerceAtLeast(1); refresh++ }, valueRange = 1f..60f)
         }
@@ -425,55 +427,52 @@ fun SettingsScreen(tick: Int) {
     }
 }
 
-/** Кнопка «перевірити»: шукає, чим на цьому телефоні вмикається запис екрана, і перевіряє стоп — без дзвінка. */
+/** Перевірка без дзвінка: (1) чи розгортається шторка з фону, (2) чи вмію зупиняти запис екрана сам. */
 @Composable
 private fun ScreenRecorderTest() {
     val ctx = LocalContext.current
     var status by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
-    var showScan by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val saved = remember(running) { Prefs(ctx).screenStarter }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp)) {
-            Text("Перевірка автозапису (дзвонити не треба)", fontWeight = FontWeight.SemiBold)
+            Text("Перевірка (дзвонити не треба)", fontWeight = FontWeight.SemiBold)
             Text(
-                if (saved != null) "✅ Знайдено: ${saved.substringAfterLast('.')}" else "Робочий спосіб ще не знайдено",
+                "Тапни «Перевірити», вийди на робочий стіл. За 5 с шторка розгорнеться сама — тапни «Запис екрана». " +
+                    "Через 10 с після старту CallNotes сам його зупинить.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-            Row {
-                TextButton(enabled = !running, onClick = {
-                    running = true
-                    scope.launch {
-                        val found = SamsungScreenRecorder.probe(ctx) { status = it }
-                        if (found == null) {
-                            status = "❌ Жоден компонент не запустив запис. Останнє: ${SamsungScreenRecorder.lastResult}. " +
-                                "Натисни «Що знайшов» → «Скопіювати» і скинь мені."
-                            running = false; return@launch
-                        }
-                        status = "✅ Вмикає ${found.cls.substringAfterLast('.')}. Зупиняю за 5 с…"
-                        delay(5000)
-                        val t = System.currentTimeMillis()
-                        SamsungScreenRecorder.stop(ctx)
-                        delay(5000)
-                        status = if (ScreenRecordings.recordingNow(t - 1000))
-                            "⚠️ Вмикати вмію, вимикати Samsung не дає — після дзвінка буде нагадування. Зупини зараз руками."
-                        else "✅ Вмикаю і вимикаю сам. Тестове відео — у DCIM/Screen recordings, можна видалити."
-                        running = false
+            TextButton(enabled = !running, onClick = {
+                running = true
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    for (i in 5 downTo 1) { status = "Виходь на робочий стіл… $i"; delay(1000) }
+                    val opened = QuickPanel.open(ctx)
+                    status = if (opened) "Шторка: ✅. Тапни «Запис екрана» (чекаю 60 с)…" else "Шторка: ❌ ${QuickPanel.lastError}. Увімкни запис екрана сам (чекаю 60 с)…"
+                    var rec = false
+                    repeat(60) { if (!rec) { delay(1000); rec = ScreenRecordings.recordingNow(t0) } }
+                    if (!rec) { status = "Запис екрана так і не почався — тест перервано."; running = false; return@launch }
+                    delay(10_000)
+                    val actions = CallNotificationListener.screenRecordingActions()
+                    val pressed = CallNotificationListener.stopScreenRecording()
+                    delay(4_000)
+                    val stillRec = ScreenRecordings.recordingNow(System.currentTimeMillis() - 2_000)
+                    status = buildString {
+                        append(if (opened) "Шторка: ✅ розгортається сама\n" else "Шторка: ❌ ${QuickPanel.lastError}\n")
+                        append(
+                            when {
+                                pressed != null && !stillRec -> "Авто-стоп: ✅ натиснув $pressed"
+                                pressed != null -> "Авто-стоп: ⚠️ натиснув $pressed, але запис іде. Кнопки: $actions"
+                                actions == null -> "Авто-стоп: ❌ не бачу повідомлення запису екрана (Доступ до сповіщень?)"
+                                else -> "Авто-стоп: ❌ не знайшов кнопку. Кнопки: $actions"
+                            },
+                        )
+                        if (stillRec) append("\nЗупини запис руками.")
                     }
-                }) { Text(if (running) "Перевіряю…" else "▶ Перевірити зараз") }
-                TextButton(onClick = { showScan = !showScan }) { Text(if (showScan) "Сховати" else "Що знайшов") }
-            }
-            if (showScan) {
-                val report = remember { SamsungScreenRecorder.diagnose(ctx) }
-                SelectionContainer { Text(report, style = MaterialTheme.typography.labelSmall) }
-                TextButton(onClick = {
-                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("CallNotes scan", report))
-                    Toast.makeText(ctx, "Скопійовано", Toast.LENGTH_SHORT).show()
-                }) { Text("Скопіювати") }
-            }
+                    running = false
+                }
+            }) { Text(if (running) "Перевіряю…" else "▶ Перевірити") }
         }
     }
 }

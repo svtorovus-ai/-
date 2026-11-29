@@ -83,8 +83,8 @@ object Notifier {
     fun remindScreen(ctx: Context, app: String) {
         val n = NotificationCompat.Builder(ctx, CH_ASK)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("🔴 $app: увімкни «Запис екрана»")
-            .setContentText("Шторка → Запис екрана (звук: мультимедіа та мікрофон). Зупини після дзвінка.")
+            .setContentTitle("🔴 $app: тапни «Запис екрана» в шторці")
+            .setContentText("Зупиню сам, коли покладеш слухавку.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setTimeoutAfter(120_000)
