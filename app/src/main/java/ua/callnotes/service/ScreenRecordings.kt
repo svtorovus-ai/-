@@ -37,6 +37,18 @@ object ScreenRecordings {
     fun recordingNow(since: Long): Boolean =
         all().any { it.lastModified() >= System.currentTimeMillis() - 5_000 && it.lastModified() >= since }
 
+    /** Надійний детектор: ongoing-сповіщення Samsung «йде запис» АБО свіжий файл. */
+    fun isRecording(since: Long): Boolean =
+        CallNotificationListener.screenRecordingNotification() != null || recordingNow(since)
+
+    /** Для логів: що зараз у теках записів екрана. */
+    fun snapshot(): String {
+        val notif = CallNotificationListener.screenRecordingActions()
+        val files = all().sortedByDescending { it.lastModified() }.take(3)
+            .joinToString("; ") { "${it.name} (${(System.currentTimeMillis() - it.lastModified()) / 1000}с тому, ${it.length() / 1024}КБ)" }
+        return "сповіщення-запису=${notif ?: "нема"}; файли=[${files.ifEmpty { "нема" }}]"
+    }
+
     /** Час старту із назви файлу (якщо Samsung його туди поклав). */
     private fun startFromName(f: File): Long? = nameTs.find(f.name)?.let { m ->
         runCatching { SimpleDateFormat("yyyyMMddHHmmss", Locale.US).parse(m.groupValues[1] + m.groupValues[2])?.time }.getOrNull()

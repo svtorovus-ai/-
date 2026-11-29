@@ -227,13 +227,21 @@ class CallGuardService : Service() {
             if (prefs.adbAuto && AdbShell.pairedFlag(this)) {
                 // Повна автоматика: через власне бездротове налагодження тиснемо плитку «Запис екрана»
                 scope.launch {
+                    Diag.i(TAG, "перед click-tile: ${ScreenRecordings.snapshot()}")
                     val r = AdbShell.clickScreenRecordTile(this@CallGuardService)
+                    Diag.i(TAG, "click-tile результат: ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
                     var started = false
-                    repeat(8) { if (!started && session === s) { delay(1000); started = ScreenRecordings.recordingNow(now - 60_000) } }
+                    repeat(10) {
+                        if (!started && session === s) {
+                            delay(1000)
+                            started = ScreenRecordings.isRecording(now - 60_000)
+                            if (it == 4 && !started) Diag.i(TAG, "через 4с: ${ScreenRecordings.snapshot()}")
+                        }
+                    }
                     if (!started && session === s) {
-                        Diag.w(TAG, "ADB click-tile не запустив запис: ${r.exceptionOrNull()?.message ?: AdbShell.lastLog}")
+                        Diag.w(TAG, "ADB click-tile не запустив запис за 10с. ${ScreenRecordings.snapshot()}")
                         manualFallback()
-                    } else if (started) Diag.i(TAG, "запис екрана пішов через ADB")
+                    } else if (started) Diag.i(TAG, "✓ запис екрана пішов через ADB")
                 }
             } else manualFallback()
         }
@@ -242,7 +250,7 @@ class CallGuardService : Service() {
             while (isActive) {
                 delay(1000)
                 recorder?.poll()
-                if (viaScreen && !screenSeen && ScreenRecordings.recordingNow(now - 60_000)) {
+                if (viaScreen && !screenSeen && ScreenRecordings.isRecording(now - 60_000)) {
                     screenSeen = true
                     s.screenDuringCall = true
                     Notifier.cancelScreenReminder(this@CallGuardService)
@@ -270,7 +278,7 @@ class CallGuardService : Service() {
         // Зупиняємо запис екрана кнопкою «Зупинити» з повідомлення Samsung (тільки якщо це справді дзвінок)
         val stopScreen = s.screenDuringCall && prefs.autoStopScreen &&
             (!CallNotificationListener.connected || s.sawCallNotification)
-        if (stopScreen) CallNotificationListener.stopScreenRecording()
+        if (stopScreen) { Diag.i(TAG, "стоп запису: ${CallNotificationListener.stopScreenRecording() ?: "кнопки нема"}") }
         Notifier.updateGuard(this, idleText())
 
         scope.launch {
@@ -288,12 +296,12 @@ class CallGuardService : Service() {
                 if (stopScreen) {
                     delay(3_000)
                     // ще пишеться — пробуємо ще раз, потім просимо руками
-                    if (ScreenRecordings.recordingNow(rec.startedAt)) {
+                    if (ScreenRecordings.isRecording(rec.startedAt)) {
                         // кнопка в повідомленні не спрацювала — повторно тиснемо плитку (вона перемикач)
                         if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.clickScreenRecordTile(this@CallGuardService)
                         else CallNotificationListener.stopScreenRecording()
                         delay(3_000)
-                        if (ScreenRecordings.recordingNow(rec.startedAt)) Notifier.remindStopScreen(this@CallGuardService)
+                        if (ScreenRecordings.isRecording(rec.startedAt)) { Diag.w(TAG, "запис екрана не зупинився"); Notifier.remindStopScreen(this@CallGuardService) }
                     }
                 }
                 Notifier.updateGuard(this@CallGuardService, "Чекаю, поки зупиниш запис екрана…")

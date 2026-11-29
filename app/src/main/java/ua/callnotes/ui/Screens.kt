@@ -495,10 +495,13 @@ private fun AdbSetupCard() {
                 scope.launch {
                     val t0 = System.currentTimeMillis()
                     status = "Тисну плитку «Запис екрана»…"
+                    ua.callnotes.core.Diag.i("Test", "перед click: ${ScreenRecordings.snapshot()}")
                     val r = AdbShell.clickScreenRecordTile(ctx)
+                    ua.callnotes.core.Diag.i("Test", "click → ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
                     if (r.isFailure) { status = "❌ ${AdbShell.lastLog}"; busy = false; return@launch }
                     var rec = false
-                    repeat(10) { if (!rec) { delay(1000); rec = ScreenRecordings.recordingNow(t0) } }
+                    repeat(10) { if (!rec) { delay(1000); rec = ScreenRecordings.isRecording(t0) } }
+                    ua.callnotes.core.Diag.i("Test", "після 10с: rec=$rec ${ScreenRecordings.snapshot()}")
                     if (!rec) {
                         status = "❌ Команду виконано, але запис не пішов. Вивід: ${AdbShell.lastLog}. " +
                             "Якщо висить вікно вибору звуку Samsung — обери «Мультимедіа та мікрофон» + «Більше не показувати» і повтори."
@@ -508,8 +511,8 @@ private fun AdbSetupCard() {
                     delay(5000)
                     val pressed = CallNotificationListener.stopScreenRecording()
                     delay(3000)
-                    if (ScreenRecordings.recordingNow(System.currentTimeMillis() - 2000)) { AdbShell.clickScreenRecordTile(ctx); delay(3000) }
-                    status = if (ScreenRecordings.recordingNow(System.currentTimeMillis() - 2000))
+                    if (ScreenRecordings.isRecording(System.currentTimeMillis() - 2000)) { AdbShell.clickScreenRecordTile(ctx); delay(3000) }
+                    status = if (ScreenRecordings.isRecording(System.currentTimeMillis() - 2000))
                         "⚠️ Вмикаю сам, а вимкнути не вийшло — зупини руками і скинь мені скрін."
                     else "✅ ПОВНА АВТОМАТИКА: вмикаю і вимикаю сам${if (pressed != null) " (стоп кнопкою $pressed)" else " (стоп плиткою)"}. Тестове відео можна видалити."
                     busy = false
@@ -544,13 +547,13 @@ private fun ScreenRecorderTest() {
                     val opened = QuickPanel.open(ctx)
                     status = if (opened) "Шторка: ✅. Тапни «Запис екрана» (чекаю 60 с)…" else "Шторка: ❌ ${QuickPanel.lastError}. Увімкни запис екрана сам (чекаю 60 с)…"
                     var rec = false
-                    repeat(60) { if (!rec) { delay(1000); rec = ScreenRecordings.recordingNow(t0) } }
+                    repeat(60) { if (!rec) { delay(1000); rec = ScreenRecordings.isRecording(t0) } }
                     if (!rec) { status = "Запис екрана так і не почався — тест перервано."; running = false; return@launch }
                     delay(10_000)
                     val actions = CallNotificationListener.screenRecordingActions()
                     val pressed = CallNotificationListener.stopScreenRecording()
                     delay(4_000)
-                    val stillRec = ScreenRecordings.recordingNow(System.currentTimeMillis() - 2_000)
+                    val stillRec = ScreenRecordings.isRecording(System.currentTimeMillis() - 2_000)
                     status = buildString {
                         append(if (opened) "Шторка: ✅ розгортається сама\n" else "Шторка: ❌ ${QuickPanel.lastError}\n")
                         append(
