@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CallNotes</string>
+    <string name="a11y_desc">Нічого не читає і нічого не натискає. Потрібно лише для того, щоб Android не глушив мікрофон CallNotes під час дзвінків у месенджерах і не вбивав запис у фоні.</string>
+</resources>

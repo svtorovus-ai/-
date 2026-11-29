@@ -1,0 +1,328 @@
+package ua.callnotes.service
+
+import android.Manifest
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.os.IBinder
+import android.provider.CallLog
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ua.callnotes.core.CallRecord
+import ua.callnotes.core.Notifier
+import ua.callnotes.core.Prefs
+import ua.callnotes.core.RecState
+import ua.callnotes.core.Records
+import ua.callnotes.core.Transcriber
+import java.io.File
+
+/**
+ * Вартовий: постійний foreground-сервіс (тип microphone), який
+ *  - ловить GSM-дзвінки через TelephonyCallback,
+ *  - ловить VoIP-дзвінки (WhatsApp/Signal/Telegram…) через перехід аудіо в MODE_IN_COMMUNICATION,
+ *  - пише розмову (або підхоплює файл Samsung), а після кінця питає «зберегти/видалити»,
+ *  - крутить чергу розшифровки.
+ * Мікрофон з фону Android дає тільки сервісу, запущеному, поки додаток був на екрані, —
+ * тому вартового стартуємо з MainActivity і тримаємо постійно.
+ */
+class CallGuardService : Service() {
+
+    private enum class Kind { GSM, VOIP }
+
+    private class Session(val rec: CallRecord, val kind: Kind, val recorder: CallRecorder?) {
+        var sawCallNotification = false
+        var poller: Job? = null
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var prefs: Prefs
+    private lateinit var audio: AudioManager
+    private var telephony: TelephonyManager? = null
+    private var session: Session? = null
+
+    private var gsmIncoming = false
+    private var gsmState = TelephonyManager.CALL_STATE_IDLE
+    private var ringSeenAt = 0L
+    private var pendingVoipEnd: Job? = null
+
+    private val callCallback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+        override fun onCallStateChanged(state: Int) = onGsmState(state)
+    }
+    private val modeListener = AudioManager.OnModeChangedListener { onAudioMode(it) }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Records.init(this)
+        Notifier.createChannels(this)
+        prefs = Prefs(this)
+        audio = getSystemService(AudioManager::class.java)
+
+        startForeground(
+            Notifier.ID_GUARD, Notifier.guard(this, idleText()),
+            if (android.os.Build.VERSION.SDK_INT >= 34)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        )
+        running = true
+
+        if (granted(Manifest.permission.READ_PHONE_STATE)) {
+            telephony = getSystemService(TelephonyManager::class.java).also {
+                it.registerTelephonyCallback(mainExecutor, callCallback)
+            }
+        } else Log.w(TAG, "READ_PHONE_STATE не дали — звичайні дзвінки не ловлю")
+        audio.addOnModeChangedListener(mainExecutor, modeListener)
+
+        // Що обірвалось при минулому вбивстві процесу — допитуємо користувача
+        Records.recoverStale()
+        Records.all().filter { it.state == RecState.PENDING }.forEach { Notifier.ask(this, it) }
+        Transcriber.start(this, scope)
+
+        // Якщо сервіс підняли посеред VoIP-дзвінка
+        if (audio.mode == AudioManager.MODE_IN_COMMUNICATION) onAudioMode(AudioManager.MODE_IN_COMMUNICATION)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            prefs.guardEnabled = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        telephony?.unregisterTelephonyCallback(callCallback)
+        audio.removeOnModeChangedListener(modeListener)
+        session?.let { s ->
+            s.poller?.cancel()
+            s.recorder?.stop()
+            s.rec.endedAt = System.currentTimeMillis()
+            s.rec.state = RecState.PENDING
+            s.rec.warning = "Запис зупинено — вартового вимкнули посеред розмови"
+            Records.write(s.rec)
+        }
+        session = null
+        Transcriber.cancelCurrent() // нативний whisper корутиною не скасуєш
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- події
+
+    private fun onGsmState(state: Int) {
+        val prev = gsmState
+        gsmState = state
+        Log.i(TAG, "GSM $prev -> $state")
+        when (state) {
+            TelephonyManager.CALL_STATE_RINGING -> if (prev == TelephonyManager.CALL_STATE_IDLE) gsmIncoming = true
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                val s = session
+                if (s?.kind == Kind.VOIP) endSession() // GSM перебив месенджер
+                if (session == null) startSession(Kind.GSM)
+            }
+            TelephonyManager.CALL_STATE_IDLE -> {
+                if (session?.kind == Kind.GSM) endSession()
+                gsmIncoming = false
+            }
+        }
+    }
+
+    private fun onAudioMode(mode: Int) {
+        Log.i(TAG, "audio mode -> $mode")
+        when (mode) {
+            AudioManager.MODE_RINGTONE -> ringSeenAt = System.currentTimeMillis()
+            AudioManager.MODE_IN_COMMUNICATION -> {
+                pendingVoipEnd?.cancel(); pendingVoipEnd = null
+                if (session == null && gsmState == TelephonyManager.CALL_STATE_IDLE && prefs.recordVoip) startSession(Kind.VOIP)
+            }
+            else -> if (session?.kind == Kind.VOIP && pendingVoipEnd == null) {
+                // месенджери іноді на мить скидають режим (перемикання на навушники) — чекаємо
+                pendingVoipEnd = scope.launch {
+                    delay(2500)
+                    pendingVoipEnd = null
+                    if (audio.mode != AudioManager.MODE_IN_COMMUNICATION) endSession()
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- сесія
+
+    private fun startSession(kind: Kind) {
+        val now = System.currentTimeMillis()
+        val rec: CallRecord
+        var sawNotif = false
+        if (kind == Kind.GSM) {
+            rec = Records.newRecord(now, "gsm", "Мобільний", if (gsmIncoming) "in" else "out")
+        } else {
+            val n = CallNotificationListener.recentCall()
+            sawNotif = n != null
+            val dir = when {
+                n?.incoming == true -> "in"
+                now - ringSeenAt < 90_000 -> "in"
+                n != null -> "out"
+                else -> "?"
+            }
+            rec = Records.newRecord(now, n?.pkg ?: "voip", n?.label ?: "Месенджер", dir)
+            rec.contact = n?.contact
+        }
+
+        val ownRecording = kind == Kind.VOIP || prefs.gsmMode == Prefs.GSM_OWN
+        val recorder = if (ownRecording) CallRecorder(this) else null
+        if (recorder != null) {
+            val f = File(rec.dir, "audio.m4a")
+            if (recorder.start(f, prefs.audioSource)) rec.audioName = f.name
+            else rec.warning = "Не вдалося ввімкнути мікрофон (його тримає інший додаток?)"
+        }
+        Records.write(rec)
+
+        val s = Session(rec, kind, recorder).also { it.sawCallNotification = sawNotif }
+        session = s
+        Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
+
+        s.poller = scope.launch {
+            while (isActive) {
+                delay(1000)
+                recorder?.poll()
+                if (kind == Kind.VOIP) {
+                    CallNotificationListener.recentCall(10_000)?.let { n ->
+                        s.sawCallNotification = true
+                        if (rec.contact == null && n.contact != null) rec.contact = n.contact
+                    }
+                }
+            }
+        }
+    }
+
+    private fun endSession() {
+        val s = session ?: return
+        session = null
+        s.poller?.cancel()
+        val rec = s.rec
+        rec.endedAt = System.currentTimeMillis()
+        val ownFile = s.recorder?.stop()
+        Notifier.updateGuard(this, idleText())
+
+        scope.launch {
+            // Голосове повідомлення / відео в месенджері теж вмикає MODE_IN_COMMUNICATION.
+            // Якщо повідомлень про дзвінок ми не бачили (а доступ до них є) — це не дзвінок.
+            if (s.kind == Kind.VOIP && CallNotificationListener.connected && !s.sawCallNotification) {
+                Log.i(TAG, "VoIP session without call notification — discard")
+                Records.discard(rec.id); return@launch
+            }
+            if (rec.durationSec < prefs.minSeconds) { Records.discard(rec.id); return@launch }
+
+            if (s.kind == Kind.GSM) fillFromCallLog(rec)
+
+            if (s.recorder == null) {
+                val sam = SamsungRecordings.await(this@CallGuardService, rec.startedAt)
+                if (sam != null) {
+                    SamsungRecordings.claim(sam)
+                    val name = "audio." + sam.extension.lowercase()
+                    val ok = withContext(Dispatchers.IO) { runCatching { sam.copyTo(File(rec.dir, name), overwrite = true) }.isSuccess }
+                    if (ok) { rec.audioName = name; rec.originalPath = sam.absolutePath }
+                }
+                if (rec.audio == null) {
+                    Records.discard(rec.id)
+                    Notifier.info(
+                        this@CallGuardService, rec.id.hashCode(), "Дзвінок не записаний",
+                        "Samsung не створив запис для ${rec.who}. Увімкни: Телефон → ⋮ → Налаштування → Запис викликів → Автоматично записувати виклики → Усі. " +
+                            "Або в CallNotes перемкни GSM на «власний запис».",
+                    )
+                    return@launch
+                }
+            } else {
+                val r = s.recorder
+                when {
+                    ownFile == null -> rec.warning = "Нічого не записалось"
+                    r.silenced -> rec.warning = "Android глушив мікрофон під час дзвінка — увімкни CallNotes у «Спеціальних можливостях»"
+                    r.maxAmplitude < 300 -> rec.warning = "Запис майже тихий (мікрофон заглушено?)"
+                }
+                if (ownFile == null) {
+                    Records.discard(rec.id)
+                    Notifier.info(this@CallGuardService, rec.id.hashCode(), "Дзвінок не записаний", "${rec.appLabel} · ${rec.who}: мікрофон нічого не віддав")
+                    return@launch
+                }
+            }
+
+            rec.state = RecState.PENDING
+            Records.write(rec)
+            if (prefs.askAfterCall) Notifier.ask(this@CallGuardService, rec)
+            else DecisionReceiver.decideSave(this@CallGuardService, rec.id)
+        }
+    }
+
+    private suspend fun fillFromCallLog(rec: CallRecord) {
+        if (!granted(Manifest.permission.READ_CALL_LOG)) return
+        repeat(5) {
+            delay(1500) // журнал пишеться трохи після кінця дзвінка
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.query(
+                        CallLog.Calls.CONTENT_URI,
+                        arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE),
+                        "${CallLog.Calls.DATE} >= ?", arrayOf((rec.startedAt - 120_000).toString()),
+                        "${CallLog.Calls.DATE} DESC",
+                    )?.use { c ->
+                        if (!c.moveToFirst()) return@use false
+                        rec.number = c.getString(0)?.takeIf { it.isNotBlank() }
+                        rec.contact = c.getString(1)?.takeIf { it.isNotBlank() } ?: rec.contact
+                        rec.direction = when (c.getInt(2)) {
+                            CallLog.Calls.INCOMING_TYPE, CallLog.Calls.ANSWERED_EXTERNALLY_TYPE -> "in"
+                            CallLog.Calls.OUTGOING_TYPE -> "out"
+                            else -> rec.direction
+                        }
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+            }
+            if (found) return
+        }
+    }
+
+    private fun idleText(): String {
+        val gsm = if (prefs.gsmMode == Prefs.GSM_SAMSUNG) "GSM: запис Samsung" else "GSM: свій запис"
+        val voip = if (prefs.recordVoip) "месенджери: так" else "месенджери: ні"
+        return "Чекаю дзвінків · $gsm · $voip"
+    }
+
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        private const val TAG = "CallGuard"
+        const val ACTION_STOP = "ua.callnotes.STOP"
+
+        @Volatile var running = false; private set
+
+        fun start(ctx: Context) {
+            Prefs(ctx).guardEnabled = true
+            ContextCompat.startForegroundService(ctx, Intent(ctx, CallGuardService::class.java))
+        }
+
+        fun ensureRunning(ctx: Context) {
+            if (!running && Prefs(ctx).guardEnabled) runCatching { start(ctx) }
+        }
+
+        fun stop(ctx: Context) {
+            Prefs(ctx).guardEnabled = false
+            if (running) ctx.startService(Intent(ctx, CallGuardService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}
