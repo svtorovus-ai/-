@@ -45,6 +45,8 @@ class CallGuardService : Service() {
 
     private class Session(val rec: CallRecord, val kind: Kind, val recorder: CallRecorder?) {
         var sawCallNotification = false
+        /** Запис екрана запустили МИ — значить і зупиняти нам. */
+        var autoStartedScreen = false
         var poller: Job? = null
     }
 
@@ -198,7 +200,19 @@ class CallGuardService : Service() {
         session = s
         Notifier.updateGuard(this, "● Запис: ${rec.appLabel}${rec.contact?.let { " · $it" } ?: ""}")
         var screenSeen = false
-        if (viaScreen && prefs.remindScreen && !ScreenRecordings.recordingNow(now - 60_000)) Notifier.remindScreen(this, rec.appLabel)
+        if (viaScreen && !ScreenRecordings.recordingNow(now - 60_000)) {
+            if (prefs.autoScreen && SamsungScreenRecorder.canStartFromBackground(this) && SamsungScreenRecorder.start(this)) {
+                s.autoStartedScreen = true
+                // Перевіряємо по факту: за 8 с має з'явитись файл запису. Ні — значить Samsung проігнорував.
+                scope.launch {
+                    delay(8_000)
+                    if (session === s && !ScreenRecordings.recordingNow(now - 60_000)) {
+                        s.autoStartedScreen = false
+                        if (prefs.remindScreen) Notifier.remindScreen(this@CallGuardService, rec.appLabel)
+                    }
+                }
+            } else if (prefs.remindScreen) Notifier.remindScreen(this, rec.appLabel)
+        }
 
         s.poller = scope.launch {
             while (isActive) {
@@ -227,6 +241,7 @@ class CallGuardService : Service() {
         rec.endedAt = System.currentTimeMillis()
         val ownFile = s.recorder?.stop()
         Notifier.cancelScreenReminder(this)
+        if (s.autoStartedScreen) SamsungScreenRecorder.stop(this)
         Notifier.updateGuard(this, idleText())
 
         scope.launch {
@@ -241,6 +256,11 @@ class CallGuardService : Service() {
             if (s.kind == Kind.GSM) fillFromCallLog(rec)
 
             if (s.recorder == null && s.kind == Kind.VOIP) {
+                if (s.autoStartedScreen) {
+                    delay(6_000)
+                    // ACTION_STOP Samsung міг проігнорувати — тоді просимо зупинити руками
+                    if (ScreenRecordings.recordingNow(rec.startedAt)) Notifier.remindStopScreen(this@CallGuardService)
+                }
                 Notifier.updateGuard(this@CallGuardService, "Чекаю, поки зупиниш запис екрана…")
                 val video = ScreenRecordings.await(rec.startedAt, rec.endedAt, prefs.screenWaitMin * 60_000L)
                 Notifier.updateGuard(this@CallGuardService, idleText())

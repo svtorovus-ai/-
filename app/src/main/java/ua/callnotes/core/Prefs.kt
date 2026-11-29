@@ -25,6 +25,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("voip_mode", VOIP_SCREEN)!!
         set(v) = sp.edit().putString("voip_mode", v).apply()
 
+    /** Самому запускати й зупиняти «Запис екрана» Samsung. */
+    var autoScreen: Boolean
+        get() = sp.getBoolean("auto_screen", true)
+        set(v) = sp.edit().putBoolean("auto_screen", v).apply()
+
     /** Нагадувати ввімкнути запис екрана на початку дзвінка в месенджері. */
     var remindScreen: Boolean
         get() = sp.getBoolean("remind_screen", true)

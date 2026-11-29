@@ -83,6 +83,10 @@ object Setup {
             else SetupItem("a11y", "Спеціальні можливості → CallNotes",
                 "Без цього Android глушить мікрофон під час дзвінка в месенджері. Якщо перемикач сірий: Налаштування → Програми → CallNotes → ⋮ → «Дозволити обмежені налаштування»",
                 accessibilityOn(ctx), true),
+            *(if (prefs.recordVoip && prefs.voipMode == Prefs.VOIP_SCREEN && prefs.autoScreen) arrayOf(
+                SetupItem("overlay", "Поверх інших програм",
+                    "Тільки з цим дозволом Android дає CallNotes самому вмикати «Запис екрана» під час дзвінка",
+                    Settings.canDrawOverlays(ctx), true)) else emptyArray()),
             SetupItem("battery", "Батарея: без обмежень", "Інакше Samsung приспить вартового і дзвінок не запишеться", batteryOk(ctx), true),
             SetupItem("model", "Модель розпізнавання (${model.title}, ${model.sizeMb} МБ)", "Розшифровка мови прямо на телефоні, без інтернету",
                 ModelManager.isReady(ctx, model), false),
@@ -97,6 +101,7 @@ object Setup {
                 .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(ctx, CallNotificationListener::class.java).flattenToString())
             "a11y" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)
+            "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
             "appinfo" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
             else -> null
         }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -80,6 +80,9 @@ import ua.callnotes.core.Transcriber
 import ua.callnotes.core.TranscriptFormat
 import ua.callnotes.service.CallGuardService
 import ua.callnotes.service.DecisionReceiver
+import ua.callnotes.service.SamsungScreenRecorder
+import ua.callnotes.service.ScreenRecordings
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -369,7 +372,9 @@ fun SettingsScreen(tick: Int) {
         Radio("Через «Запис екрана» Samsung (обидві сторони, рекомендую)", p.voipMode == Prefs.VOIP_SCREEN) { p.voipMode = Prefs.VOIP_SCREEN; refresh++ }
         Radio("Свій мікрофон (співрозмовника чути лише на гучному)", p.voipMode == Prefs.VOIP_MIC) { p.voipMode = Prefs.VOIP_MIC; refresh++ }
         if (p.voipMode == Prefs.VOIP_SCREEN) {
-            Toggle("Нагадувати ввімкнути запис екрана на початку дзвінка", p.remindScreen) { p.remindScreen = it; refresh++ }
+            Toggle("Самому вмикати й вимикати запис екрана", p.autoScreen) { p.autoScreen = it; refresh++ }
+            ScreenRecorderTest()
+            Toggle("Якщо автозапуск не спрацював — нагадувати", p.remindScreen) { p.remindScreen = it; refresh++ }
             Text("Чекати зупинки запису екрана після дзвінка: ${p.screenWaitMin} хв", style = MaterialTheme.typography.bodySmall)
             Slider(value = p.screenWaitMin.toFloat(), onValueChange = { p.screenWaitMin = it.toInt().coerceAtLeast(1); refresh++ }, valueRange = 1f..60f)
         }
@@ -417,6 +422,45 @@ fun SettingsScreen(tick: Int) {
 
         Spacer(Modifier.height(12.dp))
         Text("Записи лежать у: ${Records.savedRoot.absolutePath}", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** Кнопка «перевірити»: вмикає запис екрана, чекає, вимикає і каже, що вийшло — без жодного дзвінка. */
+@Composable
+private fun ScreenRecorderTest() {
+    val ctx = LocalContext.current
+    var status by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp)) {
+            Text("Перевірка автозапису (дзвонити не треба)", fontWeight = FontWeight.SemiBold)
+            Text(SamsungScreenRecorder.diagnose(ctx), style = MaterialTheme.typography.labelSmall)
+            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+            TextButton(enabled = !running, onClick = {
+                running = true
+                scope.launch {
+                    val t0 = System.currentTimeMillis()
+                    status = "Вмикаю…"
+                    val sent = SamsungScreenRecorder.start(ctx)
+                    if (!sent) { status = "❌ ${SamsungScreenRecorder.lastResult}"; running = false; return@launch }
+                    var started = false
+                    repeat(12) { if (!started) { delay(1000); started = ScreenRecordings.recordingNow(t0) } }
+                    if (!started) {
+                        status = "❌ Samsung прийняв команду, але запис не пішов (може, висить вікно налаштувань — вибери звук «мультимедіа та мікрофон» і «Більше не показувати», потім повтори)"
+                        running = false; return@launch
+                    }
+                    status = "✅ Запис іде. Зупиняю за 5 с…"
+                    delay(5000)
+                    SamsungScreenRecorder.stop(ctx)
+                    delay(5000)
+                    status = if (ScreenRecordings.recordingNow(t0))
+                        "⚠️ Вмикати вмію, а вимикати Samsung не дає — після дзвінка прийде нагадування зупинити. Зупини зараз руками."
+                    else "✅ Вмикаю і вимикаю сам. Тестове відео лежить у DCIM/Screen recordings — можеш видалити."
+                    running = false
+                }
+            }) { Text(if (running) "Перевіряю…" else "▶ Перевірити зараз") }
+        }
     }
 }
 

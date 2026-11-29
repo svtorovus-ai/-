@@ -93,6 +93,18 @@ object Notifier {
         ctx.getSystemService(NotificationManager::class.java).notify(ID_SCREEN_REMINDER, n)
     }
 
+    fun remindStopScreen(ctx: Context) {
+        val n = NotificationCompat.Builder(ctx, CH_ASK)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("⏹ Зупини «Запис екрана»")
+            .setContentText("Дзвінок закінчився, а Samsung не дав зупинити запис автоматично.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setTimeoutAfter(300_000)
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(ID_SCREEN_REMINDER, n)
+    }
+
     fun cancelScreenReminder(ctx: Context) =
         ctx.getSystemService(NotificationManager::class.java).cancel(ID_SCREEN_REMINDER)
 
