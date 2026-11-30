@@ -104,7 +104,20 @@ class CallGuardService : Service() {
             android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
             wifiCallback,
         )
-        scope.launch { if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService)) AdbShell.ensureHelper(this@CallGuardService) }
+        scope.launch {
+            if (prefs.adbAuto && AdbShell.pairedFlag(this@CallGuardService) && !AdbShell.helperAlive(this@CallGuardService)) {
+                val ok = AdbShell.ensureHelper(this@CallGuardService)
+                if (!ok) {
+                    val onWifi = getSystemService(android.net.ConnectivityManager::class.java).let { cm ->
+                        cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+                    }
+                    if (!onWifi) Notifier.info(
+                        this@CallGuardService, 55, "Автозапис на паузі",
+                        "Після перезавантаження, щоб відновити автозапис дзвінків у месенджерах, увімкни Wi-Fi на 10 секунд — підійде будь-який, навіть без інтернету чи роздача з іншого телефона. Поки без нього — запис одним тапом.",
+                    )
+                }
+            }
+        }
 
         // Що обірвалось при минулому вбивстві процесу — допитуємо користувача
         Records.recoverStale()

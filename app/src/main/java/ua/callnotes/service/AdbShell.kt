@@ -224,7 +224,9 @@ object AdbShell {
         val running = ShellClient.aliveVersion(ctx)
         if (running == want) return true
         if (!pairedFlag(ctx)) { lastLog = "помічник: не спарено"; return false }
-        if (!onWifi(ctx)) { lastLog = "помічник не запущений, а для запуску потрібен Wi-Fi (раз після перезавантаження)"; return false }
+        // Бездротове налагодження Android прив'язує до Wi-Fi. На мобільній мережі все одно пробуємо
+        // (деякі прошивки дозволяють), але якщо не вийде — чесно кажемо, що потрібен Wi-Fi.
+        val wifi = onWifi(ctx)
         val wasOn = wirelessOn(ctx)
         return try {
             if (running != null) ShellClient.call(ctx, "quit", 2_000) // старша версія після оновлення
@@ -256,7 +258,9 @@ object AdbShell {
                     shell(ctx, "echo '--- log:'; cat $log; echo '--- ps:'; ps -A -o PID,USER,NAME | grep -i -e callnotes -e app_process; " +
                         "echo '--- tools:'; command -v setsid nohup app_process; echo '--- port:'; (cat /proc/net/tcp; cat /proc/net/tcp6) 2>/dev/null | grep -i ':B86D'")
                 }.getOrElse { "діагностика: ${it.message}" }
-                lastLog = "помічник не піднявся.\n" + diag.trim().take(1500)
+                lastLog = if (!wifi)
+                    "помічник не запустився на мобільній мережі. Увімкни Wi-Fi на 10 с (підійде будь-який, навіть без інтернету чи роздача з іншого телефона) — і він підніметься сам."
+                else "помічник не піднявся.\n" + diag.trim().take(1500)
             } else lastLog = "помічник запущений"
             disconnectQuietly()
             ok
