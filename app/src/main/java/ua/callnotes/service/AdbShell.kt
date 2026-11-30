@@ -229,6 +229,12 @@ object AdbShell {
         return try {
             if (running != null) ShellClient.call(ctx, "quit", 2_000) // старша версія після оновлення
             Diag.i("AdbShell", "ensureHelper: запускаю app_process want=$want")
+            // Android 12+ вбиває процеси, породжені через ADB (phantom process killer). Вимикаємо — як Shizuku.
+            runCatching {
+                shell(ctx, "settings put global settings_enable_monitor_phantom_procs false; " +
+                    "device_config set_sync_disabled_for_tests persistent; " +
+                    "device_config put activity_manager max_phantom_processes 2147483647")
+            }
             val ai = ctx.applicationInfo
             // аргументи процесу інші додатки не бачать (hidepid), тож токен у командному рядку безпечний
             val cmd = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +
@@ -238,6 +244,12 @@ object AdbShell {
             shell(ctx, "rm -f $log; (setsid sh -c '$cmd' || nohup sh -c '$cmd') </dev/null >$log 2>&1 &")
             var ok = false
             repeat(20) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+            // Одна повторна спроба, якщо фантом-кілер устиг прибити першу
+            if (!ok) {
+                Diag.w("AdbShell", "помічник не відповів з першого разу — друга спроба")
+                shell(ctx, "rm -f $log; (setsid sh -c '$cmd' || nohup sh -c '$cmd') </dev/null >$log 2>&1 &")
+                repeat(15) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+            }
             if (!ok) {
                 // збираємо докази, поки ADB ще підключений
                 val diag = runCatching {
