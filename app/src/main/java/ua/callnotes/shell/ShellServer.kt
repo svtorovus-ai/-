@@ -59,48 +59,68 @@ object ShellServer {
         }
     }
 
-    // Кнопки підтвердження діалогу Samsung «Почати записування?» різними мовами
-    private val startWords = listOf("Розпочати запис", "Почати запис", "Start recording", "Начать запись", "Розпочати", "Начать")
+    // Кнопки підтвердження (Samsung «Почати записування?» і системний дозвіл) різними мовами
+    private val startWords = listOf("Розпочати запис", "Почати запис", "Start recording", "Начать запись",
+        "Почати зараз", "Начать сейчас", "Start now", "Розпочати", "Начать", "Дозволити", "Allow", "ОК", "OK")
     private val stopWords = listOf("Зупинити", "Стоп", "Stop", "Остановить")
 
-    /** Натиснути плитку → дочекатись діалогу → тапнути «Розпочати запис». */
+    data class Node(val text: String, val cx: Int, val cy: Int, val clickable: Boolean)
+
+    /** Натиснути плитку → підтвердити діалог(и). Повертає детальний звіт для лога. */
     private fun startRecord(): String {
+        val report = StringBuilder()
         exec("cmd", "statusbar", "click-tile", TILE)
-        // діалог з'являється не миттєво; шукаємо кнопку до ~8с
-        for (i in 0 until 10) {
-            Thread.sleep(600)
-            val tap = findAndTap(startWords)
-            if (tap != null) return "started: тап $tap"
-            // якщо вже пише (сповіщення) — можливо діалогу не було
+        var tapped = false
+        for (round in 1..3) {
+            // чекаємо, поки з'явиться діалог/новий екран
+            var nodes = emptyList<Node>()
+            for (i in 0 until 8) {
+                Thread.sleep(500)
+                nodes = dumpNodes()
+                if (nodes.any { matches(it.text, startWords) }) break
+            }
+            report.append("екран$round=[").append(nodes.filter { it.text.isNotBlank() }.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}${if (it.clickable) "*" else ""}" }.take(400)).append("] ")
+            val target = nodes.firstOrNull { matches(it.text, startWords) && it.clickable }
+                ?: nodes.firstOrNull { matches(it.text, startWords) }
+            if (target == null) { if (tapped) break else { report.append("(кнопки нема) "); break } }
+            else {
+                exec("input", "tap", target.cx.toString(), target.cy.toString())
+                report.append("тап «${target.text}»@${target.cx},${target.cy}; ")
+                tapped = true
+                Thread.sleep(1500)
+            }
         }
-        return "no-dialog (кнопку старту не знайшов)"
+        return (if (tapped) "started: " else "no-dialog: ") + report.toString().trim()
     }
 
     private fun stopRecord(): String {
-        val tap = findAndTap(stopWords)
-        return tap?.let { "stopped: тап $it" } ?: run { exec("cmd", "statusbar", "click-tile", TILE); "stop via tile" }
+        val nodes = dumpNodes()
+        val t = nodes.firstOrNull { matches(it.text, stopWords) }
+        return if (t != null) { exec("input", "tap", t.cx.toString(), t.cy.toString()); "stopped: тап «${t.text}»" }
+        else { exec("cmd", "statusbar", "click-tile", TILE); "stop via tile" }
     }
 
-    /** uiautomator dump → знайти вузол із текстом зі списку → input tap у центр. */
-    private fun findAndTap(words: List<String>): String? {
+    private fun matches(text: String, words: List<String>) =
+        words.any { text.equals(it, true) || text.contains(it, true) }
+
+    /** Усі вузли екрана з текстом: текст, центр, чи клікабельний. */
+    private fun dumpNodes(): List<Node> {
         val dump = "/data/local/tmp/cn_ui.xml"
         exec("sh", "-c", "uiautomator dump $dump >/dev/null 2>&1")
-        val xml = try { java.io.File(dump).readText() } catch (e: Exception) { return null }
-        // шукаємо <node ... text="СЛОВО" ... bounds="[x1,y1][x2,y2]" .../> (text може бути до або після bounds)
-        val nodeRe = Regex("<node[^>]*>")
+        val xml = try { java.io.File(dump).readText() } catch (e: Exception) { return emptyList() }
+        val textRe = Regex("text=\"([^\"]*)\"")
+        val clickRe = Regex("clickable=\"(true|false)\"")
         val boundsRe = Regex("bounds=\"\\[(\\d+),(\\d+)]\\[(\\d+),(\\d+)]\"")
-        for (node in nodeRe.findAll(xml)) {
-            val n = node.value
-            if (words.none { w -> n.contains("text=\"$w\"", ignoreCase = true) || n.contains(">$w<") }) continue
-            val b = boundsRe.find(n) ?: continue
+        return Regex("<node[^>]*>").findAll(xml).mapNotNull { m ->
+            val n = m.value
+            val text = textRe.find(n)?.groupValues?.get(1) ?: ""
+            val b = boundsRe.find(n) ?: return@mapNotNull null
             val (x1, y1, x2, y2) = b.destructured
             val cx = (x1.toInt() + x2.toInt()) / 2
             val cy = (y1.toInt() + y2.toInt()) / 2
-            if (cx <= 0 || cy <= 0) continue
-            exec("input", "tap", cx.toString(), cy.toString())
-            return "$cx,$cy"
-        }
-        return null
+            if (cx <= 0 || cy <= 0 || (text.isBlank())) return@mapNotNull null
+            Node(text, cx, cy, clickRe.find(n)?.groupValues?.get(1) == "true")
+        }.toList()
     }
 
     private fun exec(vararg cmd: String): String = try {
