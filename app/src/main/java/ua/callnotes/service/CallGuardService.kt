@@ -283,10 +283,10 @@ class CallGuardService : Service() {
     private fun endSession() {
         val s = session ?: return
         session = null
-        Diag.i(TAG, "кінець сесії: ${s.kind} ${s.rec.appLabel} ${s.rec.durationSec}с screenDuringCall=${s.screenDuringCall}")
         s.poller?.cancel()
         val rec = s.rec
         rec.endedAt = System.currentTimeMillis()
+        Diag.i(TAG, "кінець сесії: ${s.kind} ${s.rec.appLabel} ${rec.durationSec}с screenDuringCall=${s.screenDuringCall}")
         val ownFile = s.recorder?.stop()
         Notifier.cancelScreenReminder(this)
         // Зупиняємо запис екрана кнопкою «Зупинити» з повідомлення Samsung (тільки якщо це справді дзвінок)
@@ -361,12 +361,12 @@ class CallGuardService : Service() {
                 if (rec.audio == null) {
                     Records.discard(rec.id)
                     Diag.w(TAG, "GSM-запис не знайдено для ${rec.who}. ${SamsungRecordings.diagnose()}")
-                    // Одне спільне (не на кожен дзвінок) сповіщення, щоб не спамити
-                    if (System.currentTimeMillis() - lastSamsungWarn > 6 * 60 * 60 * 1000L) {
-                        lastSamsungWarn = System.currentTimeMillis()
+                    // Сповіщення ОДИН раз за весь час — щоб не нило на кожен дзвінок
+                    if (!prefs.samsungWarnShown) {
+                        prefs.samsungWarnShown = true
                         Notifier.info(
-                            this@CallGuardService, 61, "Не бачу запис дзвінків Samsung",
-                            "CallNotes не знаходить файл запису GSM-дзвінків. Якщо запис викликів у Телефоні ввімкнений, значить Samsung кладе файли в теку, яку я не бачу — відкрий «Логи» й надішли мені, там видно, де шукав. Або перемкни GSM на «власний запис». Деталі — у вкладці «Логи».",
+                            this@CallGuardService, 61, "GSM-дзвінки: запис Samsung не знайдено",
+                            "CallNotes не бачить файлів запису звичайних дзвінків. Якщо вони тобі потрібні — перемкни GSM на «власний запис» у Налаштуваннях, або надішли мені вкладку «Логи» (там видно, де шукав). Більше не нагадуватиму.",
                         )
                     }
                     return@launch

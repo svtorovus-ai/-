@@ -66,38 +66,57 @@ object ShellServer {
 
     data class Node(val text: String, val cx: Int, val cy: Int, val clickable: Boolean)
 
-    /** Натиснути плитку → підтвердити діалог(и). Повертає детальний звіт для лога. */
+    // Ознаки, що на екрані діалог Samsung «Почати записування?»
+    private fun dialogShown(nodes: List<Node>) =
+        nodes.any { it.text.contains("записуванн", true) || it.text.contains("record", true) || it.text.trimEnd().endsWith("?") }
+
+    private fun dialogGone(): Boolean { Thread.sleep(1200); return !dialogShown(dumpNodes()) }
+
+    /** Короткий текст, схожий на кнопку (а не заголовок/опис діалогу). */
+    private fun isButtonText(t: String) =
+        t.length in 2..24 && !t.contains("?") && !t.contains("доступ", true) && !t.contains("інформац", true)
+
+    private fun screenSize(): Pair<Int, Int> {
+        val out = exec("wm", "size") // "exit=0 Physical size: 968x2376"
+        val m = Regex("(\\d{3,5})x(\\d{3,5})").find(out) ?: return 1080 to 2340
+        return m.groupValues[1].toInt() to m.groupValues[2].toInt()
+    }
+
+    /**
+     * Натиснути плитку → підтвердити діалог. Кнопки «Розпочати запис» нема в дереві uiautomator,
+     * тож: (1) справжня кнопка, якщо раптом є; (2) Enter; (3) тап по координатах правої нижньої кнопки.
+     * Успіх = діалог зник.
+     */
     private fun startRecord(): String {
-        val report = StringBuilder()
+        val r = StringBuilder()
         exec("cmd", "statusbar", "click-tile", TILE)
-        var tapped = false
-        var sawAnyNode = false
-        for (round in 1..2) {
-            var nodes = emptyList<Node>()
-            for (i in 0 until 6) {
-                Thread.sleep(500)
-                nodes = dumpNodes()
-                if (nodes.any { matches(it.text, startWords) }) break
-            }
-            if (nodes.isNotEmpty()) sawAnyNode = true
-            report.append("екран$round(n=${nodes.size})=[")
-                .append(nodes.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}${if (it.clickable) "*" else ""}" }.take(350)).append("] ")
-            val target = nodes.firstOrNull { matches(it.text, startWords) && it.clickable }
-                ?: nodes.firstOrNull { matches(it.text, startWords) }
-            if (target != null) {
-                exec("input", "tap", target.cx.toString(), target.cy.toString())
-                report.append("тап «${target.text}»@${target.cx},${target.cy}; ")
-                tapped = true
-                Thread.sleep(1500)
-            } else break
+        var nodes = emptyList<Node>()
+        for (i in 0 until 10) {
+            Thread.sleep(500)
+            nodes = dumpNodes()
+            if (dialogShown(nodes)) break
         }
-        // Запасний варіант: кнопка «Розпочати запис» у діалозі — типова, тож Enter її підтверджує.
-        // Робимо, якщо точного тапу не вийшло (uiautomator не побачив діалог або кнопку).
-        if (!tapped) {
-            exec("input", "keyevent", "66") // KEYCODE_ENTER
-            report.append("fallback: Enter (uiautomator ${if (sawAnyNode) "бачив екран, але не кнопку" else "НІЧОГО не побачив"}); ")
+        if (!dialogShown(nodes)) return "no-dialog: n=${nodes.size} [" +
+            nodes.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}" }.take(300) + "]"
+        r.append("діалог ок; ")
+
+        // 1) клікабельна кнопка з потрібним текстом (зазвичай її в дереві нема)
+        nodes.firstOrNull { it.clickable && isButtonText(it.text) && matches(it.text, startWords) }?.let { b ->
+            exec("input", "tap", b.cx.toString(), b.cy.toString())
+            if (dialogGone()) return "started: тап «${b.text}»; $r"
+            r.append("кнопка не спрацювала; ")
         }
-        return (if (tapped) "tapped: " else "fallback: ") + report.toString().trim()
+        // 2) Enter — підтверджує типову кнопку «Розпочати запис»
+        exec("input", "keyevent", "66")
+        if (dialogGone()) return "started: Enter; $r"
+        r.append("Enter не спрацював; ")
+        // 3) тап по координатах правої нижньої кнопки (Розпочати запис — праворуч)
+        val (w, h) = screenSize()
+        val cx = (w * 0.74).toInt()
+        val cy = (h * 0.955).toInt()
+        exec("input", "tap", cx.toString(), cy.toString())
+        if (dialogGone()) return "started: coord $cx,$cy (екран ${w}x$h); $r"
+        return "fail: $r екран=${w}x$h, пробував coord $cx,$cy"
     }
 
     private fun stopRecord(): String {
