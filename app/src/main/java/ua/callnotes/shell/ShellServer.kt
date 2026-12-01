@@ -82,41 +82,50 @@ object ShellServer {
         return m.groupValues[1].toInt() to m.groupValues[2].toInt()
     }
 
+    /** Чи йде зараз захоплення екрана (активна MediaProjection). */
+    private fun projecting(): Boolean {
+        val out = exec("dumpsys", "media_projection")
+        // активний сеанс згадує пакет або "ContentRecordingSession"; "(none)"/порожньо = нема
+        return out.contains("ContentRecordingSession", true) ||
+            out.contains("smartcapture", true) ||
+            Regex("mProjectionGrant=(?!null)", RegexOption.IGNORE_CASE).containsMatchIn(out)
+    }
+
+    private fun projectionDump() = exec("sh", "-c", "dumpsys media_projection 2>/dev/null | head -20").take(300)
+
     /**
-     * Натиснути плитку → підтвердити діалог. Кнопки «Розпочати запис» нема в дереві uiautomator,
-     * тож: (1) справжня кнопка, якщо раптом є; (2) Enter; (3) тап по координатах правої нижньої кнопки.
-     * Успіх = діалог зник.
+     * Натиснути плитку → підтвердити діалог → ПЕРЕВІРИТИ, що запис реально пішов (media_projection).
+     * Кнопки «Розпочати запис» нема в дереві uiautomator, тож тиснемо по координатах і Enter,
+     * і якщо захоплення не почалось — пробуємо ще раз інакше.
      */
     private fun startRecord(): String {
         val r = StringBuilder()
-        exec("cmd", "statusbar", "click-tile", TILE)
-        var nodes = emptyList<Node>()
-        for (i in 0 until 10) {
-            Thread.sleep(500)
-            nodes = dumpNodes()
-            if (dialogShown(nodes)) break
-        }
-        if (!dialogShown(nodes)) return "no-dialog: n=${nodes.size} [" +
-            nodes.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}" }.take(300) + "]"
-        r.append("діалог ок; ")
-
-        // 1) клікабельна кнопка з потрібним текстом (зазвичай її в дереві нема)
-        nodes.firstOrNull { it.clickable && isButtonText(it.text) && matches(it.text, startWords) }?.let { b ->
-            exec("input", "tap", b.cx.toString(), b.cy.toString())
-            if (dialogGone()) return "started: тап «${b.text}»; $r"
-            r.append("кнопка не спрацювала; ")
-        }
-        // 2) Enter — підтверджує типову кнопку «Розпочати запис»
-        exec("input", "keyevent", "66")
-        if (dialogGone()) return "started: Enter; $r"
-        r.append("Enter не спрацював; ")
-        // 3) тап по координатах правої нижньої кнопки (Розпочати запис — праворуч)
         val (w, h) = screenSize()
-        val cx = (w * 0.74).toInt()
-        val cy = (h * 0.955).toInt()
-        exec("input", "tap", cx.toString(), cy.toString())
-        if (dialogGone()) return "started: coord $cx,$cy (екран ${w}x$h); $r"
-        return "fail: $r екран=${w}x$h, пробував coord $cx,$cy"
+        // координати правої нижньої кнопки «Розпочати запис» на кількох типових розкладках
+        val spots = listOf((w * 0.74).toInt() to (h * 0.955).toInt(), (w * 0.72).toInt() to (h * 0.93).toInt())
+
+        for (attempt in 1..2) {
+            exec("cmd", "statusbar", "click-tile", TILE)
+            var nodes = emptyList<Node>()
+            for (i in 0 until 10) { Thread.sleep(500); nodes = dumpNodes(); if (dialogShown(nodes)) break }
+            if (!dialogShown(nodes)) {
+                // діалогу нема — можливо вже пише або плитка зупинила; перевіримо
+                Thread.sleep(2000)
+                if (projecting()) return "started: без діалогу (вже пише); $r"
+                r.append("спроба$attempt: діалогу нема (n=${nodes.size}); ")
+                continue
+            }
+            // тиснемо «Розпочати запис»: спершу Enter, потім координати
+            exec("input", "keyevent", "66")
+            Thread.sleep(3500) // відлік 3-2-1
+            if (projecting()) return "started: Enter; екран ${w}x$h; $r"
+            val (cx, cy) = spots[attempt - 1]
+            exec("input", "tap", cx.toString(), cy.toString())
+            Thread.sleep(3500)
+            if (projecting()) return "started: coord $cx,$cy; екран ${w}x$h; $r"
+            r.append("спроба$attempt: не пішло (coord $cx,$cy, dialogGone=${dialogGone()}); proj=[${projectionDump()}]; ")
+        }
+        return "fail: екран=${w}x$h; $r"
     }
 
     private fun stopRecord(): String {

@@ -279,7 +279,7 @@ object AdbShell {
 
     /** Увімкнути запис екрана: плитка + підтвердити діалог Samsung «Розпочати запис». */
     suspend fun startScreenRecord(ctx: Context): Result<String> = runCatching {
-        val r = helperCmd(ctx, "start-record", 20_000)
+        val r = helperCmd(ctx, "start-record", 35_000)
         lastLog = "start-record → ${r ?: lastLog}"
         r ?: throw IllegalStateException(lastLog)
     }

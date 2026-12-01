@@ -63,9 +63,14 @@ class CallNotificationListener : NotificationListenerService() {
         private const val SMARTCAPTURE = "com.samsung.android.app.smartcapture"
         private val STOP_WORDS = listOf("зупин", "стоп", "stop", "остан", "заверш", "finish", "end")
 
-        /** Повідомлення Samsung «Йде запис екрана» (якщо воно є). */
+        /**
+         * Повідомлення Samsung ПІД ЧАС реального запису — воно має кнопки (Пауза/Зупинити).
+         * Діалог «Почати записування?» теж має ongoing-повідомлення, але БЕЗ кнопок — його не рахуємо.
+         */
         fun screenRecordingNotification(): StatusBarNotification? = try {
-            instance?.activeNotifications?.firstOrNull { it.packageName == SMARTCAPTURE && it.isOngoing }
+            instance?.activeNotifications?.firstOrNull {
+                it.packageName == SMARTCAPTURE && it.isOngoing && !it.notification.actions.isNullOrEmpty()
+            }
         } catch (_: Exception) { null }
 
         /**
