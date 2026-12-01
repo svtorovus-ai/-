@@ -61,6 +61,7 @@ class CallGuardService : Service() {
     private var gsmState = TelephonyManager.CALL_STATE_IDLE
     private var ringSeenAt = 0L
     private var pendingVoipEnd: Job? = null
+    private var lastSamsungWarn = 0L
 
     private val callCallback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) = onGsmState(state)
@@ -359,11 +360,15 @@ class CallGuardService : Service() {
                 }
                 if (rec.audio == null) {
                     Records.discard(rec.id)
-                    Notifier.info(
-                        this@CallGuardService, rec.id.hashCode(), "Дзвінок не записаний",
-                        "Samsung не створив запис для ${rec.who}. Увімкни: Телефон → ⋮ → Налаштування → Запис викликів → Автоматично записувати виклики → Усі. " +
-                            "Або в CallNotes перемкни GSM на «власний запис».",
-                    )
+                    Diag.w(TAG, "GSM-запис не знайдено для ${rec.who}. ${SamsungRecordings.diagnose()}")
+                    // Одне спільне (не на кожен дзвінок) сповіщення, щоб не спамити
+                    if (System.currentTimeMillis() - lastSamsungWarn > 6 * 60 * 60 * 1000L) {
+                        lastSamsungWarn = System.currentTimeMillis()
+                        Notifier.info(
+                            this@CallGuardService, 61, "Не бачу запис дзвінків Samsung",
+                            "CallNotes не знаходить файл запису GSM-дзвінків. Якщо запис викликів у Телефоні ввімкнений, значить Samsung кладе файли в теку, яку я не бачу — відкрий «Логи» й надішли мені, там видно, де шукав. Або перемкни GSM на «власний запис». Деталі — у вкладці «Логи».",
+                        )
+                    }
                     return@launch
                 }
             } else {
