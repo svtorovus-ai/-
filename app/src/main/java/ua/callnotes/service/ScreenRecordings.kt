@@ -35,9 +35,11 @@ object ScreenRecordings {
 
     /** Запис екрана йде саме зараз (є свіжий pending-файл або файл, що росте). */
     fun recordingNow(since: Long): Boolean =
+        // Активний запис Samsung — це .pending-файл, що РОСТЕ (>100КБ), або свіжий готовий файл.
+        // Порожній 0-байтний .pending (діалог/відлік) не рахуємо.
         all().any {
-            !it.name.startsWith(".") && it.length() > 0 &&
-                it.lastModified() >= System.currentTimeMillis() - 6_000 && it.lastModified() >= since
+            it.length() > 100 * 1024 &&
+                it.lastModified() >= System.currentTimeMillis() - 7_000 && it.lastModified() >= since
         }
 
     /** Надійний детектор: ongoing-сповіщення Samsung «йде запис» АБО свіжий файл. */
