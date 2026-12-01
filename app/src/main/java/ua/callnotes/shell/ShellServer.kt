@@ -71,26 +71,33 @@ object ShellServer {
         val report = StringBuilder()
         exec("cmd", "statusbar", "click-tile", TILE)
         var tapped = false
-        for (round in 1..3) {
-            // чекаємо, поки з'явиться діалог/новий екран
+        var sawAnyNode = false
+        for (round in 1..2) {
             var nodes = emptyList<Node>()
-            for (i in 0 until 8) {
+            for (i in 0 until 6) {
                 Thread.sleep(500)
                 nodes = dumpNodes()
                 if (nodes.any { matches(it.text, startWords) }) break
             }
-            report.append("екран$round=[").append(nodes.filter { it.text.isNotBlank() }.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}${if (it.clickable) "*" else ""}" }.take(400)).append("] ")
+            if (nodes.isNotEmpty()) sawAnyNode = true
+            report.append("екран$round(n=${nodes.size})=[")
+                .append(nodes.joinToString(" | ") { "${it.text}@${it.cx},${it.cy}${if (it.clickable) "*" else ""}" }.take(350)).append("] ")
             val target = nodes.firstOrNull { matches(it.text, startWords) && it.clickable }
                 ?: nodes.firstOrNull { matches(it.text, startWords) }
-            if (target == null) { if (tapped) break else { report.append("(кнопки нема) "); break } }
-            else {
+            if (target != null) {
                 exec("input", "tap", target.cx.toString(), target.cy.toString())
                 report.append("тап «${target.text}»@${target.cx},${target.cy}; ")
                 tapped = true
                 Thread.sleep(1500)
-            }
+            } else break
         }
-        return (if (tapped) "started: " else "no-dialog: ") + report.toString().trim()
+        // Запасний варіант: кнопка «Розпочати запис» у діалозі — типова, тож Enter її підтверджує.
+        // Робимо, якщо точного тапу не вийшло (uiautomator не побачив діалог або кнопку).
+        if (!tapped) {
+            exec("input", "keyevent", "66") // KEYCODE_ENTER
+            report.append("fallback: Enter (uiautomator ${if (sawAnyNode) "бачив екран, але не кнопку" else "НІЧОГО не побачив"}); ")
+        }
+        return (if (tapped) "tapped: " else "fallback: ") + report.toString().trim()
     }
 
     private fun stopRecord(): String {
