@@ -219,48 +219,49 @@ object AdbShell {
     fun wirelessOff(ctx: Context): Boolean =
         hasSecureSettings(ctx) && runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 0) }.isSuccess
 
-    suspend fun ensureHelper(ctx: Context): Boolean {
+    private val helperLock = Mutex()
+
+    suspend fun ensureHelper(ctx: Context): Boolean = helperLock.withLock {
         val want = versionCode(ctx)
+        if (ShellClient.aliveVersion(ctx) == want) return@withLock true
+        if (!pairedFlag(ctx)) { lastLog = "помічник: не спарено"; return@withLock false }
         val running = ShellClient.aliveVersion(ctx)
-        if (running == want) return true
-        if (!pairedFlag(ctx)) { lastLog = "помічник: не спарено"; return false }
-        // Бездротове налагодження Android прив'язує до Wi-Fi. На мобільній мережі все одно пробуємо
-        // (деякі прошивки дозволяють), але якщо не вийде — чесно кажемо, що потрібен Wi-Fi.
         val wifi = onWifi(ctx)
         val wasOn = wirelessOn(ctx)
-        return try {
+        try {
             if (running != null) ShellClient.call(ctx, "quit", 2_000) // старша версія після оновлення
             Diag.i("AdbShell", "ensureHelper: запускаю app_process want=$want")
-            // Android 12+ вбиває процеси, породжені через ADB (phantom process killer). Вимикаємо — як Shizuku.
-            runCatching {
-                shell(ctx, "settings put global settings_enable_monitor_phantom_procs false; " +
-                    "device_config set_sync_disabled_for_tests persistent; " +
-                    "device_config put activity_manager max_phantom_processes 2147483647")
-            }
             val ai = ctx.applicationInfo
-            // аргументи процесу інші додатки не бачать (hidepid), тож токен у командному рядку безпечний
-            val cmd = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +
-                "ua.callnotes.shell.ShellServer ${ShellClient.token(ctx)} $want"
+            val token = ShellClient.token(ctx)
             val log = "/data/local/tmp/callnotes_shell.log"
-            // setsid — щоб помічник пережив закриття ADB-сесії; nohup — запасний, якщо setsid нема
-            shell(ctx, "rm -f $log; (setsid sh -c '$cmd' || nohup sh -c '$cmd') </dev/null >$log 2>&1 &")
+            val app = "CLASSPATH=${ai.sourceDir} app_process /system/bin --nice-name=callnotes_shell " +
+                "ua.callnotes.shell.ShellServer $token $want"
+            // Одна команда: (1) вимкнути вбивцю фантомних процесів, (2) ЗАПУСТИТИ помічника У ФОНІ так,
+            // щоб app_process одразу відчепився від ADB-сесії (& всередині setsid sh -c), і (3) echo —
+            // тоді ADB-команда завершується миттєво, а не блокується на потоці JVM.
+            val launch = buildString {
+                append("settings put global settings_enable_monitor_phantom_procs false 2>/dev/null; ")
+                append("device_config set_sync_disabled_for_tests persistent 2>/dev/null; ")
+                append("device_config put activity_manager max_phantom_processes 2147483647 2>/dev/null; ")
+                append("rm -f $log; ")
+                append("setsid sh -c '$app </dev/null >$log 2>&1 &' </dev/null >/dev/null 2>&1; ")
+                append("echo spawned")
+            }
+            // Дві спроби запуску, але обидві — всередині одного лока, без гонок
             var ok = false
-            repeat(20) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
-            // Одна повторна спроба, якщо фантом-кілер устиг прибити першу
-            if (!ok) {
-                Diag.w("AdbShell", "помічник не відповів з першого разу — друга спроба")
-                shell(ctx, "rm -f $log; (setsid sh -c '$cmd' || nohup sh -c '$cmd') </dev/null >$log 2>&1 &")
-                repeat(15) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+            for (attempt in 1..2) {
+                runCatching { shell(ctx, launch) }
+                repeat(25) { if (!ok) { delay(400); ok = ShellClient.aliveVersion(ctx) == want } }
+                if (ok) break
+                Diag.w("AdbShell", "спроба $attempt: помічник не відповів")
             }
             if (!ok) {
-                // збираємо докази, поки ADB ще підключений
                 val diag = runCatching {
-                    shell(ctx, "echo '--- log:'; cat $log; echo '--- ps:'; ps -A -o PID,USER,NAME | grep -i -e callnotes -e app_process; " +
-                        "echo '--- tools:'; command -v setsid nohup app_process; echo '--- port:'; (cat /proc/net/tcp; cat /proc/net/tcp6) 2>/dev/null | grep -i ':B86D'")
-                }.getOrElse { "діагностика: ${it.message}" }
+                    shell(ctx, "echo log:; cat $log 2>/dev/null; echo ps:; ps -A -o PID,USER,NAME | grep -i callnotes_shell")
+                }.getOrElse { "діаг: ${it.message}" }
                 lastLog = if (!wifi)
                     "помічник не запустився на мобільній мережі. Увімкни Wi-Fi на 10 с (підійде будь-який, навіть без інтернету чи роздача з іншого телефона) — і він підніметься сам."
-                else "помічник не піднявся.\n" + diag.trim().take(1500)
+                else "помічник не піднявся.\n" + diag.trim().take(600)
             } else lastLog = "помічник запущений"
             disconnectQuietly()
             ok

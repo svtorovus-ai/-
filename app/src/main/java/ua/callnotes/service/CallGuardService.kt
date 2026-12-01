@@ -244,11 +244,11 @@ class CallGuardService : Service() {
                     val r = AdbShell.startScreenRecord(this@CallGuardService)
                     Diag.i(TAG, "start-record результат: ${r.getOrNull() ?: r.exceptionOrNull()?.message}")
                     var started = false
-                    repeat(10) {
+                    repeat(14) {
                         if (!started && session === s) {
                             delay(1000)
                             started = ScreenRecordings.isRecording(now - 60_000)
-                            if (it == 4 && !started) Diag.i(TAG, "через 4с: ${ScreenRecordings.snapshot()}")
+                            if (it == 5 && !started) Diag.i(TAG, "через 5с: ${ScreenRecordings.snapshot()}")
                         }
                     }
                     if (!started && session === s) {
